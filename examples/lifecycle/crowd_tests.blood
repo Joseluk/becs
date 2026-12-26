@@ -1,0 +1,83 @@
+namespace lifecycle
+
+// Cross table, sparse, relation and identity boundaries in the same workload.
+// Keep the only oracle in the logical index, independent of physical row order.
+test "32768 entities across 128 layouts retain membership after a deferred purge" {
+    let n = 32768u64
+    let kinds = 128u64
+    let w = becs.World.with_limit((n + 1).to_u32())
+    let group = w.relation(.Exclusive)
+    let serial = w.register(.Table)
+    let score = w.register(.Table)
+    let all = w.query(becs.Filter.new().with(serial).with(score))
+    let .Some(root) = w.spawn() else {
+        assert false
+        return
+    }
+    let linked = w.query(becs.Filter.new().pair(group, root))
+    let dense = Vec.with_capacity<becs.Component>(kinds)
+    let sparse = Vec.with_capacity<becs.Component>(kinds)
+    let layouts = Vec.with_capacity<becs.Layout>(kinds)
+    for _ in 0..kinds {
+        let c = w.register(.Table)
+        dense.push(c)
+        sparse.push(w.register(.Sparse))
+        let .Some(layout) = w.layout([serial, c, score]) else {
+            assert false
+            return
+        }
+        layouts.push(move layout)
+    }
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    for i in 0..n {
+        let .Some(e) = w.spawn_in(layouts[i % kinds], [i, i % 17, i * 3]) else {
+            assert false
+            return
+        }
+        ids.push(e)
+        assert w.set(e, sparse[(i / kinds) % kinds], i + 1)
+        assert w.link(e, group, root)
+    }
+    assert w.remaining() == 0 && w.count(linked) == n
+    let cursor = w.version()
+    let edits = becs.Commands.new()
+    let updated = w.update(all, score, 37) { batch, mut scores =>
+        if batch.column(serial) is .Some(numbers) {
+            for j in 0..batch.len() {
+                scores[j] += numbers[j]
+                if numbers[j] % 7 == 0 { edits.despawn(batch.entities()[j]) }
+            }
+        }
+    }
+    assert updated == n
+    let removed = (n + 6) / 7
+    let report = w.flush(mut edits)
+    assert report.applied == removed && report.rejected.is_empty()
+    let changed = w.query(becs.Filter.new().changed(score, cursor))
+    assert w.count(changed) == n - removed && w.count(linked) == n - removed
+    for _ in 0..removed {
+        let .Some(fresh) = w.spawn() else {
+            assert false
+            return
+        }
+        assert !w.has(fresh, serial) && w.target(fresh, group).is_none()
+    }
+    let survivors = w.ordered(all)
+    let seen = 0u64
+    for i in 0..n {
+        let e = ids[i]
+        if i % 7 == 0 {
+            assert !w.alive(e) && !w.despawn(e) && !w.set(e, score, 0)
+        } else {
+            assert survivors[seen] == e
+            assert w.get(e, score) == .Some(4 * i)
+            assert w.get(e, dense[i % kinds]) == .Some(i % 17)
+            assert w.get(e, sparse[(i / kinds) % kinds]) == .Some(i + 1)
+            assert w.target(e, group) == .Some(root)
+            seen += 1
+        }
+    }
+    assert seen == n - removed && survivors.len() == seen
+    assert w.despawn(root) && w.pair_count() == 0 && w.count(linked) == 0
+    assert w.count(all) == seen && w.len() == n
+}
