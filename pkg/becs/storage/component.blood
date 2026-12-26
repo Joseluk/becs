@@ -54,6 +54,7 @@ priv struct Column {
     key: Component
     data: Vec<u64>
     changes: Vec<Change>
+    full_write: u64 = 0
 }
 
 priv fn new_column(c: Component) -> Column {
@@ -145,7 +146,7 @@ pub fn World.change_of(w: World, e: Entity, c: Component) -> Option<Change> {
     let slot = w.slots[e.slot.to_u64() - 1]
     let t = w.tables[slot.table]
     let .Some(i) = column_index(t, c) else { return .None }
-    .Some(t.columns[i].changes[slot.row.to_u64()])
+    .Some(table_change(t, i, slot.row.to_u64()))
 }
 
 pub fn World.get(w: World, e: Entity, c: Component) -> Option<u64> {

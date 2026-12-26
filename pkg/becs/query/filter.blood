@@ -54,7 +54,7 @@ priv fn matches_table(f: Filter, t: Table) -> bool {
 priv fn find_change(t: Table, pools: Vec<Sparse>, row: u64, c: Component) -> Option<Change> {
     if c.pool == 0 {
         let .Some(i) = column_index(t, c) else { return .None }
-        return .Some(t.columns[i].changes[row])
+        return .Some(table_change(t, i, row))
     }
     if c.pool > pools.len() || pools[c.pool - 1].column.key != c { return .None }
     let p = pools[c.pool - 1]

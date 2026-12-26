@@ -46,6 +46,10 @@ This avoids losing writes at exhaustion.
   a nonzero-width table key. Only rows with that output are visited, and all
   visited rows are marked written at one version. Both batch operations return
   the number of visited entities. Do structural work after the callback.
+  A full-column write records one version for the column. Each row carries an
+  arrival version so a later migration cannot inherit a write that preceded it.
+  Partial writes stamp only matching rows. The [allocation test](../pkg/becs/query/change_tests.blood)
+  checks the dense update path with a zero-allocation budget.
 * `w.ordered(q)` allocates and sorts the matches by ascending entity index.
   Use this when the result must be independent of migration history.
 

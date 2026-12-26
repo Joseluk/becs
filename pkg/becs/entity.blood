@@ -81,6 +81,7 @@ pub fn World.spawn(mut w: World) -> Option<Entity> {
     let e = Entity { slot: index, version: w.slots[i].generation }
     w.slots[i].row = w.tables[0].entities.len().to_u32()
     w.tables[0].entities.push(e)
+    w.tables[0].entered.push(w.change)
     w.count += 1
     .Some(e)
 }

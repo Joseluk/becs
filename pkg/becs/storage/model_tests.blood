@@ -12,6 +12,7 @@ priv fn check_rows(w: World) {
     let count = 0u64
     for t in 0..w.tables.len() {
         let table = w.tables[t]
+        assert table.entered.len() == table.entities.len()
         count += table.entities.len()
         for row in 0..table.entities.len() {
             let e = table.entities[row]

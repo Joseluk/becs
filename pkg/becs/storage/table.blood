@@ -5,6 +5,7 @@ namespace becs
 priv struct Table {
     signature: Vec<Component>
     entities: Vec<Entity>
+    entered: Vec<u64>
     columns: Vec<Column>
     edges: Map<u64, u64>
 }
@@ -12,7 +13,19 @@ priv struct Table {
 priv fn new_table(move signature: Vec<Component>) -> Table {
     let columns = Vec.with_capacity<Column>(signature.len())
     for c in signature { columns.push(new_column(c)) }
-    Table { signature: move signature, entities: [], columns: move columns, edges: Map.new() }
+    Table { signature: move signature, entities: [], entered: [], columns: move columns, edges: Map.new() }
+}
+
+// A dense update can mark the entire column once. A later arrival must not
+// inherit that write, even if its own stamp is older. Share one arrival
+// version across all columns of a row and resolve the stamp on read or move.
+priv fn table_change(t: Table, column: u64, row: u64) -> Change {
+    let change = t.columns[column].changes[row]
+    let full = t.columns[column].full_write
+    if full > t.entered[row] && full > change.written {
+        return Change { added: change.added, written: full }
+    }
+    change
 }
 
 priv fn lower_bound(signature: Vec<Component>, id: u64) -> u64 {
@@ -58,9 +71,11 @@ priv fn erase_row(mut w: World, table: u64, row: u64) {
     if row != last {
         let moved = w.tables[table].entities[last]
         w.tables[table].entities[row] = moved
+        w.tables[table].entered[row] = w.tables[table].entered[last]
         w.slots[moved.slot.to_u64() - 1].row = row.to_u32()
     }
     w.tables[table].entities.truncate(last)
+    w.tables[table].entered.truncate(last)
     for col in mut w.tables[table].columns { erase_words(mut col, row, last) }
 }
 
@@ -79,7 +94,7 @@ priv fn migrate(mut w: World, e: Entity, key: Component, words: [u64], version: 
         } else {
             if w.tables[source].columns[i].key == key { i += 1 }
             let old = w.tables[source].columns[i]
-            append_words(mut col, column_words(old, row), old.changes[row])
+            append_words(mut col, column_words(old, row), table_change(w.tables[source], i, row))
             i += 1
         }
     }
@@ -88,4 +103,5 @@ priv fn migrate(mut w: World, e: Entity, key: Component, words: [u64], version: 
     w.slots[index].table = dest
     w.slots[index].row = w.tables[dest].entities.len().to_u32()
     w.tables[dest].entities.push(e)
+    w.tables[dest].entered.push(w.change)
 }

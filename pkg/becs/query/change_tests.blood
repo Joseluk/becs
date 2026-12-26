@@ -1,0 +1,137 @@
+namespace becs
+
+@budget(max_heap_allocs: 0)
+priv fn update_without_allocating(mut w: World, q: Query, key: Component) -> u64 {
+    w.update(q, key, 31) { _, mut words =>
+        for value in mut words { value += 1 }
+    }
+}
+
+test "a cached dense update needs no heap allocations" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let q = w.query(Filter.new().with(x))
+    for i in 0u64..257 {
+        let e = spawn_one(mut w)
+        assert w.set(e, x, i)
+    }
+    for _ in 0..5 { assert update_without_allocating(mut w, q, x) == 257 }
+}
+
+test "a full-column write never leaks across arrival or swap removal" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let group = w.register_words(.Table, 0)
+    let rare = w.register_words(.Sparse, 0)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    assert w.set(a, x, 1)
+    assert w.set(b, x, 2)
+    assert w.set(c, x, 3)
+    let prior = w.change_of(c, x)
+    assert w.add(a, group) && w.add(b, group)
+    let start = w.version()
+    let group_query = w.query(Filter.new().with(group))
+    let changed = w.query(Filter.new().changed(x, start))
+    assert w.update(group_query, x, 1) { _, mut words => words[0] += 10 } == 2
+    let stamp = w.version()
+    let a_stamp = w.change_of(a, x)
+    assert a_stamp == .Some(Change { added: 1, written: stamp })
+    assert w.count(changed) == 2
+    assert w.add(c, group)
+    assert w.change_of(c, x) == prior
+    assert w.count(changed) == 2
+    // c fills a's old row but never received the group write.
+    assert w.remove(a, group)
+    assert w.change_of(a, x) == a_stamp
+    assert w.change_of(c, x) == prior
+    assert w.count(changed) == 2
+    assert w.get(c, x) == .Some(3)
+    assert w.add(b, rare)
+    let subset = w.query(Filter.new().with(rare))
+    assert w.since(changed, stamp)
+    assert w.update(subset, x, 256) { _, mut words => words[0] += 1 } == 1
+    assert w.count(changed) == 1
+    assert w.ordered(changed)[0] == b
+    assert w.get(b, x) == .Some(13)
+    assert w.despawn(b)
+    assert w.count(changed) == 0
+    assert w.update(group_query, x, 256) { _, mut words => words[0] += 2 } == 1
+    assert w.get(c, x) == .Some(5)
+    assert w.count(changed) == 1
+    assert w.ordered(changed)[0] == c
+}
+
+test "updates filtered by the output change cursor use each original stamp once" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    assert w.set(a, x, 1)
+    let cursor = w.version()
+    assert w.set(b, x, 2)
+    let changed = w.query(Filter.new().changed(x, cursor))
+    let prior = w.version()
+    let n = w.update(changed, x, 1) { _, mut words => words[0] *= 3 }
+    assert n == 1 && w.get(b, x) == .Some(6) && w.get(a, x) == .Some(1)
+    assert w.since(changed, prior) && w.count(changed) == 1
+    assert w.since(changed, w.version()) && w.count(changed) == 0
+}
+
+test "lazy and per-row stamps agree through mixed updates and migrations" (seed: u64) {
+    let w = World.new()
+    let state = seed
+    let x = w.register(.Table)
+    let member = w.register_words(.Table, 0)
+    let rare = w.register_words(.Sparse, 0)
+    let all = w.query(Filter.new().with(x))
+    let group = w.query(Filter.new().with(x).with(member))
+    let sparse = w.query(Filter.new().with(x).with(rare))
+    let n = 23u64
+    let ids = Vec.with_capacity<Entity>(n)
+    let model = Vec.with_capacity<Change>(n)
+    for i in 0..n {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.set(e, x, i)
+        model.push(Change { added: w.version(), written: w.version() })
+    }
+    for step in 0u64..1024 {
+        let i = draw(mut state, n)
+        let op = draw(mut state, 7)
+        let e = ids[i]
+        if op == 0 {
+            assert w.despawn(e)
+            ids[i] = spawn_one(mut w)
+            assert w.set(ids[i], x, step)
+            model[i] = Change { added: w.version(), written: w.version() }
+        } else if op == 1 {
+            assert w.set(e, x, step)
+            model[i].written = w.version()
+        } else if op < 4 {
+            let key = if op == 2 { member } else { rare }
+            if w.has(e, key) { assert w.remove(e, key) } else { assert w.add(e, key) }
+        } else {
+            let before = w.version()
+            let size = draw(mut state, 13) + 1
+            let count = if op == 4 {
+                w.update(all, x, size) { _, mut words => for v in mut words { v += 1 } }
+            } else if op == 5 {
+                w.update(group, x, size) { _, mut words => for v in mut words { v += 1 } }
+            } else {
+                w.update(sparse, x, size) { _, mut words => for v in mut words { v += 1 } }
+            }
+            let expected = 0u64
+            for j in 0..n {
+                if op == 4 || (op == 5 && w.has(ids[j], member)) || (op == 6 && w.has(ids[j], rare)) {
+                    model[j].written = before + 1
+                    expected += 1
+                }
+            }
+            assert count == expected
+            assert (w.version() != before) == (expected != 0)
+        }
+        for j in 0..n { assert w.change_of(ids[j], x) == .Some(model[j]) }
+    }
+}

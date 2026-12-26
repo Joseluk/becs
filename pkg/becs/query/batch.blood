@@ -63,8 +63,10 @@ pub fn World.update(
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let version = if w.change == std.u64.MAX { w.change } else { w.change + 1 }
     let width = output.width()
+    let whole = plan.filter.rows.is_empty() && version != std.u64.MAX
     let n = 0u64
     for id in plan.tables {
+        if w.tables[id].entities.is_empty() { continue }
         let .Some(i) = column_index(w.tables[id], output) else { continue }
         // Move only the buffer header. Read filters still see the original stamps.
         let words = std.mem.replace(mut w.tables[id].columns[i].data, [])
@@ -73,11 +75,14 @@ pub fn World.update(
             let .Some(span) = next_span(plan.filter, w.tables[id], w.pools, row, size) else { break }
             let batch = Batch { table: w.tables[id], pools: w.pools, span, output: .Some(output) }
             visit(batch, mut words[span.start * width..span.end * width])
-            for j in span.start..span.end { w.tables[id].columns[i].changes[j].written = version }
+            if !whole {
+                for j in span.start..span.end { w.tables[id].columns[i].changes[j].written = version }
+            }
             n += span.end - span.start
             row = span.end
         }
         w.tables[id].columns[i].data = move words
+        if whole { w.tables[id].columns[i].full_write = version }
     }
     if n > 0 { w.change = version }
     n
