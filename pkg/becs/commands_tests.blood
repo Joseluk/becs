@@ -1,0 +1,92 @@
+namespace becs
+
+test "command order rejects a stale write after reuse without aborting later work" {
+    let w = World.with_limit(2)
+    let x = w.register(.Table)
+    let tag = w.register_words(.Sparse, 0)
+    let r = w.relation(.Many)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let edits = Commands.new()
+    edits.set(a, x, 1)
+    edits.link(a, r, b)
+    edits.despawn(a)
+    edits.spawn()
+    edits.set(a, x, 2)
+    edits.unlink(a, r, b)
+    edits.add(b, tag)
+    edits.spawn()
+    edits.set(b, x, 3)
+    assert edits.len() == 9 && !w.has(a, x) && w.pair_count() == 0
+    let report = w.flush(mut edits)
+    assert report.applied == 6 && report.rejected.len() == 3
+    assert report.rejected[0] == 4 && report.rejected[1] == 5 && report.rejected[2] == 7
+    assert report.spawned.len() == 1
+    let fresh = report.spawned[0]
+    assert fresh.index() == a.index() && fresh != a
+    assert !w.has(fresh, x) && w.has(b, tag)
+    assert w.pair_count() == 0 && w.get(b, x) == .Some(3)
+    assert edits.is_empty() && w.flush(mut edits).applied == 0
+    edits.despawn(b)
+    edits.clear()
+    assert w.flush(mut edits).applied == 0 && w.alive(b)
+}
+
+test "batch callbacks can queue structural edits and retain a copy of borrowed words" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let pair = w.register_words(.Table, 2)
+    let tag = w.register_words(.Table, 0)
+    let edits = Commands.new()
+    let q = w.query(Filter.new().with(x))
+    for i in 0u64..33 {
+        let e = spawn_one(mut w)
+        assert w.set(e, x, i)
+    }
+    let visited = w.each(q, 4) { b =>
+        if b.column(x) is .Some(data) {
+            for i in 0..b.len() {
+                let e = b.entities()[i]
+                edits.remove(e, x)
+                if i + 1 < data.len() { edits.set_words(e, pair, data[i..i + 2]) }
+                edits.add(e, tag)
+            }
+        }
+    }
+    assert visited == 33 && w.count(q) == 33
+    assert w.flush(mut edits).rejected.is_empty()
+    assert w.count(q) == 0 && w.len() == 33
+    let pairs = w.query(Filter.new().with(pair).with(tag))
+    assert w.each(pairs, 3) { b =>
+        for i in 0..b.len() {
+            if b.words(i, pair) is .Some(data) { assert data[0] + 1 == data[1] }
+        }
+    } == 24
+    check_rows(w)
+}
+
+test "deferred templates and links run exactly where they appear in the buffer" {
+    let w = World.new()
+    let r = w.relation(.Exclusive)
+    let x = w.register(.Sparse)
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let edits = Commands.new()
+    edits.set(template, x, 1)
+    edits.instantiate(template)
+    edits.set(template, x, 2)
+    edits.instantiate(template)
+    edits.link(a, r, b)
+    edits.unlink(a, r, b)
+    edits.despawn(template)
+    edits.instantiate(template)
+    let report = w.flush(mut edits)
+    assert report.applied == 7 && report.rejected[0] == 7
+    assert w.get(report.spawned[0], x) == .Some(1)
+    assert w.get(report.spawned[1], x) == .Some(2)
+    assert w.pair_count() == 0
+}

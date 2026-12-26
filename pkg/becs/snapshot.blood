@@ -1,0 +1,16 @@
+namespace becs
+
+/// An owned in-memory checkpoint. Includes slot generations, the free list,
+/// table and row order, sparse data, relations, versions and cached queries.
+pub struct Snapshot {
+    priv state: World
+}
+
+/// Copy the world. External resources, schedules and queued commands stay with their owners.
+pub fn World.snapshot(w: World) -> Snapshot { Snapshot { state: w.clone() } }
+
+/// Start an independent timeline while retaining the checkpoint.
+pub fn Snapshot.restore(s: Snapshot) -> World { s.state.clone() }
+
+/// Transfer the checkpoint into a new world without a second copy.
+pub fn Snapshot.into_world(move s: Snapshot) -> World { move s.state }

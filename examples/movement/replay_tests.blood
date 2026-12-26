@@ -1,0 +1,22 @@
+namespace movement
+
+test "movement replay restores the same positions across different batch boundaries" {
+    let n = 4097u64
+    let original = build(n)?
+    for _ in 0..11 { step(mut original, 13) }
+    let checkpoint = original.world.snapshot()
+    let replay = Scene {
+        world: checkpoint.into_world(), position: original.position, velocity: original.velocity
+        movers: original.movers.clone()
+    }
+    for _ in 0..109 {
+        step(mut original, 64)
+        step(mut replay, 257)
+    }
+    let expected = reference(n, 120)
+    assert digest(mut original)? == expected && digest(mut replay)? == expected
+    let all = original.world.query(becs.Filter.new())
+    for e in original.world.ordered(all) {
+        assert original.world.get(e, original.position) == replay.world.get(e, replay.position)
+    }
+}

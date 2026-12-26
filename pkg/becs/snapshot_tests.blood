@@ -1,0 +1,49 @@
+namespace becs
+
+test "restoring a checkpoint preserves generations, order, plans and sparse and graph state" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    let link = w.relation(.Tree)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    assert w.set(a, x, 12) && w.set(c, x, 24)
+    assert w.set(c, y, 42) && w.link(c, link, a)
+    let all = w.query(Filter.new())
+    let q = w.query(Filter.new().with(x).with(y).pair(link, a))
+    assert w.despawn(b) && w.despawn(d)
+    let before = w.version()
+    let snapshot = w.snapshot()
+    let edits = Commands.new()
+    edits.spawn()
+    edits.set(c, y, 8)
+    edits.set(a, x, 2)
+    edits.spawn()
+    edits.despawn(b)
+    let replay = edits.clone()
+    let first = w.flush(mut edits)
+    assert first.spawned[0].index() == d.index() && first.spawned[1].index() == b.index()
+    let saved = snapshot.restore()
+    assert saved.version() == before && saved.count(all) == 2 && saved.count(q) == 1
+    assert saved.get(a, x) == .Some(12) && saved.get(c, y) == .Some(42)
+    assert saved.target(c, link) == .Some(a) && !saved.alive(b) && !saved.alive(d)
+    assert !saved.alive(first.spawned[0])
+    let second = saved.flush(mut replay)
+    assert first.spawned == second.spawned && first.rejected == second.rejected
+    assert w.version() == saved.version()
+    let lhs = Vec.new<Entity>()
+    let rhs = Vec.new<Entity>()
+    w.each(all, 1) { batch => for e in batch.entities() { lhs.push(e) } }
+    saved.each(all, 2) { batch => for e in batch.entities() { rhs.push(e) } }
+    assert lhs == rhs && saved.get(c, y) == w.get(c, y)
+    assert saved.despawn_tree(a, link) == 2
+    assert saved.count(q) == 0 && w.count(q) == 1
+    let pristine = snapshot.into_world()
+    assert pristine.count(q) == 1 && pristine.get(c, y) == .Some(42)
+    assert pristine.len() == 2 && w.len() == 4
+    check_rows(saved)
+    check_rows(w)
+    check_rows(pristine)
+}

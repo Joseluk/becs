@@ -116,3 +116,17 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
     w.count -= 1
     true
 }
+
+/// Remove every live entity, including prefabs. Keep registrations, queries,
+/// capacity and generation history. Release in descending slot order so
+/// subsequent spawns reuse the lowest newly vacated index first.
+pub fn World.clear(mut w: World) {
+    let i = w.slots.len()
+    while i != 0 && !w.is_empty() {
+        let slot = w.slots[i - 1]
+        if slot.table != VACANT {
+            w.despawn(Entity { slot: i.to_u32(), version: slot.generation })
+        }
+        i -= 1
+    }
+}

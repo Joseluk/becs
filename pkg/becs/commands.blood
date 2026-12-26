@@ -1,0 +1,87 @@
+namespace becs
+
+priv enum Command {
+    Spawn
+    Instantiate(Entity)
+    Despawn(Entity)
+    Set { entity: Entity, key: Component, value: u64 }
+    Words { entity: Entity, key: Component, values: Vec<u64> }
+    Add { entity: Entity, tag: Component }
+    Remove { entity: Entity, key: Component }
+    Link(Pair)
+    Unlink(Pair)
+}
+
+/// Record edits while a query borrows the world. Nothing runs until flush.
+pub struct Commands {
+    priv edits: Vec<Command>
+}
+
+pub fn Commands.new() -> Commands { Commands { edits: [] } }
+pub fn Commands.len(c: Commands) -> u64 { c.edits.len() }
+pub fn Commands.is_empty(c: Commands) -> bool { c.edits.is_empty() }
+pub fn Commands.clear(mut c: Commands) { c.edits.clear() }
+
+pub fn Commands.spawn(mut c: Commands) { c.edits.push(.Spawn) }
+pub fn Commands.instantiate(mut c: Commands, template: Entity) { c.edits.push(.Instantiate(template)) }
+pub fn Commands.despawn(mut c: Commands, e: Entity) { c.edits.push(.Despawn(e)) }
+
+pub fn Commands.set(mut c: Commands, e: Entity, key: Component, value: u64) {
+    c.edits.push(.Set { entity: e, key, value })
+}
+
+/// Copy a borrowed record now so it can safely outlive the batch.
+pub fn Commands.set_words(mut c: Commands, e: Entity, key: Component, values: [u64]) {
+    c.edits.push(.Words { entity: e, key, values: values.to_vec() })
+}
+
+pub fn Commands.add(mut c: Commands, e: Entity, tag: Component) {
+    c.edits.push(.Add { entity: e, tag })
+}
+
+pub fn Commands.remove(mut c: Commands, e: Entity, key: Component) {
+    c.edits.push(.Remove { entity: e, key })
+}
+
+pub fn Commands.link(mut c: Commands, source: Entity, relation: Relation, target: Entity) {
+    c.edits.push(.Link(Pair { source, relation, target }))
+}
+
+pub fn Commands.unlink(mut c: Commands, source: Entity, relation: Relation, target: Entity) {
+    c.edits.push(.Unlink(Pair { source, relation, target }))
+}
+
+/// Rejections are zero-based command positions. Spawned IDs follow successful creation order.
+pub struct Report {
+    pub applied: u64
+    pub rejected: Vec<u64>
+    pub spawned: Vec<Entity>
+}
+
+priv fn record_spawn(mut results: Vec<Entity>, entity: Option<Entity>) -> bool {
+    let .Some(e) = entity else { return false }
+    results.push(e)
+    true
+}
+
+/// Apply in enqueue order and empty the buffer for reuse. Every operation checks
+/// its inputs against the state left by earlier operations, including generations.
+pub fn World.flush(mut w: World, mut commands: Commands) -> Report {
+    let report = Report { applied: 0, rejected: [], spawned: [] }
+    for i in 0..commands.edits.len() {
+        let ok = match commands.edits[i] {
+            .Spawn => record_spawn(mut report.spawned, w.spawn()),
+            .Instantiate(template) => record_spawn(mut report.spawned, w.instantiate(template)),
+            .Despawn(e) => w.despawn(e),
+            .Set { entity, key, value } => w.set(entity, key, value),
+            .Words { entity, key, values } => w.set_words(entity, key, values),
+            .Add { entity, tag } => w.add(entity, tag),
+            .Remove { entity, key } => w.remove(entity, key),
+            .Link(pair) => w.link(pair.source, pair.relation, pair.target),
+            .Unlink(pair) => w.unlink(pair.source, pair.relation, pair.target),
+        }
+        if ok { report.applied += 1 } else { report.rejected.push(i) }
+    }
+    commands.clear()
+    move report
+}

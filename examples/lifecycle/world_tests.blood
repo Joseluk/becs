@@ -1,0 +1,78 @@
+namespace lifecycle
+
+test "many incoming links detach without losing the source records" {
+    let w = becs.World.new()
+    let x = w.register(.Table)
+    let extra = w.register(.Sparse)
+    let follows = w.relation(.Many)
+    let .Some(target) = w.spawn() else {
+        assert false
+        return
+    }
+    let linked = w.query(becs.Filter.new().pair(follows, target))
+    let selected = w.query(becs.Filter.new().with(x).with(extra))
+    let sources = Vec.with_capacity<becs.Entity>(4097)
+    for i in 0u64..4097 {
+        let .Some(e) = w.spawn() else {
+            assert false
+            return
+        }
+        sources.push(e)
+        assert w.set(e, x, i)
+        if i % 2 == 0 { assert w.set(e, extra, i) }
+        assert w.link(e, follows, target)
+    }
+    assert w.pair_count() == 4097 && w.count(linked) == 4097
+    let at = 0u64
+    let count = w.each_source(follows, target) { source =>
+        assert source == sources[at]
+        at += 1
+    }
+    assert count == 4097 && at == count
+    assert w.despawn(target)
+    assert w.count(selected) == 2049 && w.count(linked) == 0
+    assert w.pair_count() == 0 && w.len() == 4097
+    let .Some(next) = w.spawn() else {
+        assert false
+        return
+    }
+    assert target.index() == next.index() && target != next
+    assert w.each_source(follows, next) { _ => assert false } == 0
+    for i in 0..sources.len() { assert w.get(sources[i], x) == .Some(i) }
+}
+
+test "clear invalidates every generation but retains query and key registrations" {
+    let w = becs.World.with_limit(4)
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    let r = w.relation(.Exclusive)
+    let q = w.query(becs.Filter.new().with(x).with(y))
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    assert w.set(template, x, 7) && w.set(template, y, 13)
+    let ids = Vec.new<becs.Entity>()
+    for _ in 0..3 {
+        let .Some(e) = w.instantiate(template) else {
+            assert false
+            return
+        }
+        assert w.link(e, r, template)
+        ids.push(e)
+    }
+    assert w.despawn(ids[1])
+    assert w.count(q) == 2 && w.pair_count() == 2
+    w.clear()
+    w.clear()
+    assert w.is_empty() && w.pair_count() == 0 && w.count(q) == 0 && w.remaining() == 4
+    let .Some(first) = w.spawn() else {
+        assert false
+        return
+    }
+    assert first.index() == template.index() && first != template
+    assert !w.is_prefab(first)
+    assert w.set(first, x, 9) && w.set(first, y, 10)
+    assert w.count(q) == 1
+    for old in ids { assert !w.alive(old) }
+}
