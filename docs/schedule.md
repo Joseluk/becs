@@ -96,6 +96,10 @@ This mode allocates command buffers and reports. For a streaming in-place
 kernel, use the direct batch API. The [stage tests](../pkg/becs/schedule/deferred_tests.blood)
 exercise the same chains and independent groups with an inline and a
 pooled layer, including the order of change versions.
+The [consumer example](../examples/lifecycle/stage_tests.blood) projects two
+different components from a single cached query. It puts batch iteration in
+a free function so that the capturing callback is outside the trait method,
+as required by Blood 0.0.23.
 
 ## External execution
 

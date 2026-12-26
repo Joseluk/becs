@@ -3,4 +3,5 @@ Package {
     src: "."
     deps: [Dep { name: "becs" }]
     caps: []
+    test_caps: [.Scheduler]
 }

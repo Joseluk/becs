@@ -1,0 +1,60 @@
+namespace lifecycle
+
+// Both systems read the same positions. Each emits edits for a different key.
+// This context owns query handles and can be shared across the worker pool.
+priv struct Jobs {
+    query: becs.Query
+    position: becs.Component
+    copy: becs.Component
+    doubled: becs.Component
+    copy_id: becs.SystemId
+}
+
+priv fn project(w: becs.World, jobs: Jobs, key: becs.Component, factor: u64) -> becs.Commands {
+    let output = becs.Commands.new()
+    w.each(jobs.query, 64) { batch =>
+        if batch.column(jobs.position) is .Some(values) {
+            for i in 0..batch.len() { output.set(batch.entities()[i], key, factor * values[i]) }
+        }
+    }
+    move output
+}
+
+impl becs.Systems for Jobs {
+    fn evaluate(jobs: Jobs, w: becs.World, id: becs.SystemId) -> becs.Commands {
+        if id == jobs.copy_id { return project(w, jobs, jobs.copy, 1) }
+        project(w, jobs, jobs.doubled, 2)
+    }
+}
+
+test "a consumer runs independent projections over the same read-only batches" {
+    let world = becs.World.new()
+    let position = world.register(.Table)
+    let copy = world.register(.Table)
+    let doubled = world.register(.Sparse)
+    let query = world.query(becs.Filter.new().with(position))
+    let plan = becs.Schedule.new<becs.Component>()
+    let copy_id = plan.add([position], [copy])
+    let doubled_id = plan.add([position], [doubled])
+    assert plan.stage_count() == 1
+    let ids = Vec.with_capacity<becs.Entity>(129)
+    for i in 0u64..129 {
+        let .Some(e) = world.spawn() else {
+            assert false
+            return
+        }
+        assert world.set(e, position, i)
+        ids.push(e)
+    }
+
+    let jobs = Jobs { query: move query, position, copy, doubled, copy_id }
+    let results = provide { std.tasks.PoolTasks } { plan.run_deferred(mut world, jobs) }
+    assert results.len() == 2 && results[0].id == copy_id && results[1].id == doubled_id
+    for result in results {
+        assert result.commands.applied == 129 && result.commands.rejected.is_empty()
+    }
+    for i in 0..ids.len() {
+        assert world.get(ids[i], copy) == .Some(i)
+        assert world.get(ids[i], doubled) == .Some(i * 2)
+    }
+}
