@@ -4,6 +4,9 @@ These are independent clients of Flecs, EnTT and Bevy ECS. They run the same
 movement scene and check its result. The programs are optional and separate
 from the Blood build and CI.
 
+The [local measurements](../results/README.md) include all checked rows,
+the machine and toolchain details and a script to recompute the summaries.
+
 ## Run from the repository root
 
 Use Python 3.9 or later, a C17 and C++20 toolchain, and stable Rust with Cargo
