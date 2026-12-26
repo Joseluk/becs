@@ -16,6 +16,7 @@ pub struct Filter {
     priv excluded: Vec<Component>
     priv rows: Vec<Condition>
     priv templates: bool = false
+    priv versioned: bool = false
 }
 
 pub fn Filter.new() -> Filter { Filter { required: [], excluded: [], rows: [] } }
@@ -32,6 +33,7 @@ pub fn Filter.without(move f: Filter, c: Component) -> Filter {
 
 /// Require a component inserted strictly after the cursor, regardless of later edits.
 pub fn Filter.added(move f: Filter, c: Component, since: u64) -> Filter {
+    f.versioned = true
     if c.pool == 0 { f.required.push(c) }
     f.rows.push(.Added { key: c, since })
     move f
@@ -39,6 +41,7 @@ pub fn Filter.added(move f: Filter, c: Component, since: u64) -> Filter {
 
 /// Require a component inserted or written strictly after the cursor.
 pub fn Filter.changed(move f: Filter, c: Component, since: u64) -> Filter {
+    f.versioned = true
     if c.pool == 0 { f.required.push(c) }
     f.rows.push(.Changed { key: c, since })
     move f
@@ -94,6 +97,41 @@ priv fn find_change(t: Table, pools: Vec<Sparse>, row: u64, c: Component) -> Opt
 // At saturation err on the side of reporting writes. No change counter wraps.
 priv fn newer(stamp: u64, since: u64) -> bool {
     stamp > since || stamp == std.u64.MAX
+}
+
+priv fn skip_table_blocks(f: Filter, t: Table, pools: Vec<Sparse>, row: u64) -> u64 {
+    for term in f.rows {
+        let (c, cursor, added) = match term {
+            .Added { key, since } => (key, since, true),
+            .Changed { key, since } => (key, since, false),
+            _ => continue,
+        }
+        if c.pool == 0 {
+            let .Some(i) = column_index(t, c) else { return t.entities.len() }
+            let next = next_possible(t.columns[i], row, cursor, added)
+            if next != row { return next }
+        } else {
+            if c.pool > pools.len() { return t.entities.len() }
+            let col = pools[c.pool - 1].column
+            if !may_match_version(col, col.latest, cursor, added) { return t.entities.len() }
+        }
+    }
+    row
+}
+
+priv fn skip_pool_blocks(f: Filter, col: Column, row: u64) -> u64 {
+    for term in f.rows {
+        let (c, cursor, added) = match term {
+            .Added { key, since } => (key, since, true),
+            .Changed { key, since } => (key, since, false),
+            _ => continue,
+        }
+        if c == col.key {
+            let next = next_possible(col, row, cursor, added)
+            if next != row { return next }
+        }
+    }
+    row
 }
 
 priv fn matches_row(f: Filter, t: Table, pools: Vec<Sparse>, graph: Graph, row: u64) -> bool {

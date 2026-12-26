@@ -64,7 +64,17 @@ priv fn next_span(
     let n = t.entities.len()
     let lo = start
     if !f.rows.is_empty() {
-        while lo < n && !matches_row(f, t, pools, graph, lo) { lo += 1 }
+        while lo < n {
+            if f.versioned && (lo == start || lo % CHANGE_BLOCK == 0) {
+                let next = skip_table_blocks(f, t, pools, lo)
+                if next != lo {
+                    lo = next
+                    continue
+                }
+            }
+            if matches_row(f, t, pools, graph, lo) { break }
+            lo += 1
+        }
     }
     if lo >= n { return .None }
     let limit = lo + std.num.min(size, n - lo)
@@ -93,6 +103,13 @@ pub fn World.count(w: World, q: Query) -> u64 {
         let t = w.tables[id]
         if plan.filter.rows.is_empty() {
             n += t.entities.len()
+        } else if plan.filter.versioned {
+            let row = 0u64
+            while row < t.entities.len() {
+                let .Some(span) = next_span(plan.filter, t, w.pools, w.graph, row, std.u64.MAX) else { break }
+                n += span.end - span.start
+                row = span.end
+            }
         } else {
             for row in 0..t.entities.len() {
                 if matches_row(plan.filter, t, w.pools, w.graph, row) { n += 1 }

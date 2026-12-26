@@ -55,6 +55,8 @@ priv struct Column {
     data: Vec<u64>
     changes: Vec<Change>
     full_write: u64 = 0
+    latest: Change = Change { added: 0, written: 0 }
+    blocks: Vec<Change> = []
 }
 
 priv fn new_column(c: Component) -> Column {
@@ -67,13 +69,13 @@ priv fn append_words(mut col: Column, words: [u64], change: Change) {
     } else {
         for word in words { col.data.push(word) }
     }
-    col.changes.push(change)
+    append_stamp(mut col, change)
 }
 
 priv fn replace_words(mut col: Column, row: u64, words: [u64], version: u64) {
     let start = row * col.key.width()
     for i in 0..words.len() { col.data[start + i] = words[i] }
-    col.changes[row].written = version
+    mark_written(mut col, row, row + 1, version)
 }
 
 priv fn column_words(col: Column, row: u64) -> [u64] {
@@ -85,11 +87,10 @@ priv fn column_words(col: Column, row: u64) -> [u64] {
 priv fn erase_words(mut col: Column, row: u64, last: u64) {
     let width = col.key.width()
     if row != last {
-        col.changes[row] = col.changes[last]
         col.data.copy_within(row * width, last * width, width)
     }
     col.data.truncate(last * width)
-    col.changes.truncate(last)
+    erase_stamp(mut col, row, last)
 }
 
 /// Set or replace a scalar. A stale entity, unknown key or wrong width changes nothing.

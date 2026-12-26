@@ -1,0 +1,134 @@
+namespace becs
+
+test "a last-row edit survives compaction across change block boundaries" {
+    for storage in [Storage.Table, Storage.Sparse] {
+        let w = World.new()
+        let key = w.register(storage)
+        let ids = Vec.with_capacity<Entity>(1025)
+        for i in 0u64..1025 {
+            let e = spawn_one(mut w)
+            ids.push(e)
+            assert w.set(e, key, i)
+        }
+        let query = w.query(Filter.new().changed(key, w.version()))
+        assert w.count(query) == 0
+        for size in [1025u64, 1024, 769, 768, 513, 512, 257, 256, 255] {
+            while ids.len() > size {
+                let i = ids.len() - 1
+                assert w.despawn(ids[i])
+                ids.truncate(i)
+            }
+            assert w.since(query, w.version())
+            let last = ids[size - 1]
+            assert w.set(last, key, 999)
+            assert w.remove(ids[0], key)
+            assert w.first(query) == .Some(last) && w.count(query) == 1
+            if storage == .Sparse {
+                assert w.each_sparse(query, key, 3) { entities, values =>
+                    assert entities[0] == last && values[0] == 999
+                } == 1
+            }
+            // Keep the logical order aligned with the packed column.
+            assert w.despawn(ids[0])
+            ids[0] = last
+            ids.truncate(size - 1)
+        }
+        check_rows(w)
+    }
+}
+
+test "partial writes raise bounds on both sides of a block seam" {
+    for storage in [Storage.Table, Storage.Sparse] {
+        let w = World.new()
+        let x = w.register(storage)
+        let enabled = w.register_words(.Sparse, 0)
+        let mask = w.query(Filter.new().with(enabled))
+        for i in 0u64..1024 {
+            let e = spawn_one(mut w)
+            assert w.set(e, x, i)
+            if (i >= 250 && i < 263) || i == 1023 { assert w.add(e, enabled) }
+        }
+        let cursor = w.version()
+        if storage == .Table {
+            assert w.update(mask, x, 12) { _, mut words =>
+                for v in mut words { v += 1 }
+            } == 14
+        } else {
+            assert w.update_sparse(mask, x, 12) { _, mut words =>
+                for v in mut words { v += 1 }
+            } == 14
+        }
+        let changed = w.query(Filter.new().changed(x, cursor))
+        let added = w.query(Filter.new().added(x, cursor))
+        assert w.count(added) == 0 && w.count(changed) == 14
+        assert w.ordered(changed) == w.ordered(mask)
+        assert w.since(changed, w.version())
+        assert w.count(changed) == 0 && w.first(changed).is_none()
+    }
+}
+
+test "change block pruning matches unindexed lookups after migration and reuse" (seed: u64) {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    let flag = w.register_words(.Table, 0)
+    let ids = Vec.with_capacity<Entity>(1027)
+    for i in 0u64..1027 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.set(e, x, i) && w.set(e, y, i)
+    }
+    let cx = w.query(Filter.new().changed(x, 0))
+    let cy = w.query(Filter.new().changed(y, 0))
+    let both = w.query(Filter.new().added(x, 0).changed(y, 0))
+    let group = w.query(Filter.new().without(flag))
+    let state = seed
+    for frame in 0u64..32 {
+        let at = w.version()
+        assert w.since(cx, at) && w.since(cy, at) && w.since(both, at)
+        for _ in 0..31 {
+            let i = draw(mut state, ids.len())
+            let e = ids[i]
+            let op = draw(mut state, 6)
+            if op == 0 {
+                assert w.despawn(e)
+                ids[i] = spawn_one(mut w)
+                assert w.set(ids[i], x, frame) && w.set(ids[i], y, frame)
+            } else if op == 1 {
+                if w.has(e, flag) { assert w.remove(e, flag) } else { assert w.add(e, flag) }
+            } else if op == 2 {
+                assert w.remove(e, y) && w.set(e, y, frame)
+            } else if op == 3 {
+                assert w.set(e, y, frame)
+            } else {
+                assert w.set(e, x, frame)
+            }
+        }
+        if frame % 7 == 0 {
+            let count = w.update(group, x, 59) { _, mut values =>
+                for v in mut values { v += 1 }
+            }
+            assert count > 0
+        }
+        let xs = Vec.new<Entity>()
+        let ys = Vec.new<Entity>()
+        let intersection = Vec.new<Entity>()
+        for e in ids {
+            let .Some(a) = w.change_of(e, x) else {
+                assert false
+                return
+            }
+            let .Some(b) = w.change_of(e, y) else {
+                assert false
+                return
+            }
+            if a.written > at { xs.push(e) }
+            if b.written > at { ys.push(e) }
+            if a.added > at && b.written > at { intersection.push(e) }
+        }
+        assert w.ordered(cx) == xs && w.count(cx) == xs.len()
+        assert w.ordered(cy) == ys && w.count(cy) == ys.len()
+        assert w.ordered(both) == intersection && w.count(both) == intersection.len()
+        assert w.each_sparse(cy, y, 7) { _, _ => () } == ys.len()
+    }
+}

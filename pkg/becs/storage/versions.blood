@@ -1,0 +1,75 @@
+namespace becs
+
+// Only columns larger than one block need a per-block directory. A bound can
+// overestimate a block after removal but must never hide a recent write.
+priv const CHANGE_BLOCK: u64 = 256
+
+priv fn raise_bound(mut bound: Change, stamp: Change) {
+    if stamp.added > bound.added { bound.added = stamp.added }
+    if stamp.written > bound.written { bound.written = stamp.written }
+}
+
+priv fn append_stamp(mut col: Column, change: Change) {
+    let row = col.changes.len()
+    if row >= CHANGE_BLOCK {
+        if row % CHANGE_BLOCK == 0 {
+            if row == CHANGE_BLOCK { col.blocks.push(col.latest) }
+            col.blocks.push(change)
+        } else {
+            raise_bound(mut col.blocks[row / CHANGE_BLOCK], change)
+        }
+    }
+    raise_bound(mut col.latest, change)
+    col.changes.push(change)
+}
+
+priv fn erase_stamp(mut col: Column, row: u64, last: u64) {
+    if row != last {
+        let stamp = col.changes[last]
+        col.changes[row] = stamp
+        if !col.blocks.is_empty() {
+            raise_bound(mut col.blocks[row / CHANGE_BLOCK], stamp)
+        }
+    }
+    col.changes.truncate(last)
+    if last <= CHANGE_BLOCK {
+        col.blocks.clear()
+        if last == 0 {
+            col.latest = Change { added: 0, written: 0 }
+            col.full_write = 0
+        }
+    } else if last % CHANGE_BLOCK == 0 {
+        col.blocks.truncate(last / CHANGE_BLOCK)
+    }
+}
+
+// One monotonically increasing write version covers the whole lent span.
+priv fn mark_written(mut col: Column, lo: u64, hi: u64, version: u64) {
+    for row in lo..hi { col.changes[row].written = version }
+    col.latest.written = version
+    if !col.blocks.is_empty() {
+        let last = (hi - 1) / CHANGE_BLOCK
+        for block in (lo / CHANGE_BLOCK)..=last { col.blocks[block].written = version }
+    }
+}
+
+priv fn may_match_version(col: Column, stamp: Change, since: u64, added: bool) -> bool {
+    if added { return newer(stamp.added, since) }
+    newer(stamp.written, since) || newer(col.full_write, since)
+}
+
+// A full write is stored separately so the common dense update never has
+// to walk this index. The exact test still resolves arrival versions.
+priv fn next_possible(col: Column, row: u64, since: u64, added: bool) -> u64 {
+    let n = col.changes.len()
+    if !may_match_version(col, col.latest, since, added) { return n }
+    if col.blocks.is_empty() { return row }
+    let block = row / CHANGE_BLOCK
+    if may_match_version(col, col.blocks[block], since, added) { return row }
+    let next = block + 1
+    while next < col.blocks.len() {
+        if may_match_version(col, col.blocks[next], since, added) { return next * CHANGE_BLOCK }
+        next += 1
+    }
+    n
+}

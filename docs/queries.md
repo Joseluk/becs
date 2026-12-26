@@ -34,6 +34,13 @@ cannot match. A change query keeps its cursor between calls. Use
 the counter saturates and values stamped at that version keep matching.
 This avoids losing writes at exhaustion.
 
+The world keeps conservative upper bounds for both versions per column.
+Above 256 rows it also tracks one pair of bounds per 256-row block. Queries
+skip blocks where a mandatory version condition cannot hold, then check
+individual records. Removal can leave a bound higher than the true maximum.
+This only costs an extra check. Moving a row into a block raises that block's
+bound before the next query. Full-column writes still take one stamp.
+
 ## Batches
 
 * `w.count(q)` counts matches. With only table terms it sums table lengths.

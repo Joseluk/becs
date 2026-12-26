@@ -13,7 +13,17 @@ priv fn next_pool_span(w: World, plan: Plan, p: u64, start: u64, size: u64) -> O
     let members = w.pools[p].entities
     let n = members.len()
     let lo = start
-    while lo < n && !matches_member(w, plan, members[lo]) { lo += 1 }
+    while lo < n {
+        if plan.filter.versioned && (lo == start || lo % CHANGE_BLOCK == 0) {
+            let next = skip_pool_blocks(plan.filter, w.pools[p].column, lo)
+            if next != lo {
+                lo = next
+                continue
+            }
+        }
+        if matches_member(w, plan, members[lo]) { break }
+        lo += 1
+    }
     if lo == n { return .None }
     let limit = lo + std.num.min(size, n - lo)
     let hi = lo + 1
@@ -60,7 +70,7 @@ pub fn World.update_sparse(
         let .Some(span) = next_pool_span(w, plan, p, row, size) else { break }
         let ids = w.pools[p].entities.view_of()[span.start..span.end]
         visit(ids, mut words[span.start * width..span.end * width])
-        for j in span.start..span.end { w.pools[p].column.changes[j].written = version }
+        mark_written(mut w.pools[p].column, span.start, span.end, version)
         n += span.end - span.start
         row = span.end
     }

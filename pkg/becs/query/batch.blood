@@ -76,7 +76,7 @@ pub fn World.update(
             let batch = Batch { table: w.tables[id], pools: w.pools, span, output: .Some(output) }
             visit(batch, mut words[span.start * width..span.end * width])
             if !whole {
-                for j in span.start..span.end { w.tables[id].columns[i].changes[j].written = version }
+                mark_written(mut w.tables[id].columns[i], span.start, span.end, version)
             }
             n += span.end - span.start
             row = span.end
