@@ -1,0 +1,125 @@
+namespace checkpoint
+
+// Cross-host simulation fixture. The schema covers two typed columns,
+// optional sparse tags, exclusive links, and a free slot after the last row.
+priv const BRIDGE_SCHEMA: u64 = 8102
+priv const AGENTS: u64 = 1025
+
+@derive(Copy, becs.Record)
+priv struct Coordinates {
+    x: i32
+    y: i32
+}
+
+priv fn bridge_limits() -> becs.CheckpointLimits {
+    becs.CheckpointLimits {
+        max_bytes: 262144, max_slots: 2048, max_components: 3, max_relations: 1
+        max_tables: 8, max_columns: 12, max_records: 4096, max_words: 8192
+        max_sparse_pages: 16, max_pairs: 1025
+    }
+}
+
+priv fn initial_image() -> Vec<u8> fails { becs.CheckpointError } {
+    let w = becs.World.with_limit(2048)
+    let position = w.record<Coordinates>(.Table)
+    let velocity = w.record<Coordinates>(.Table)
+    let paused = w.register_words(.Sparse, 0)
+    let member = w.relation(.Exclusive)
+    let .Some(root) = w.spawn() else { return [] }
+    for i in 0..AGENTS {
+        let .Some(e) = w.spawn() else { return [] }
+        let p = Coordinates { x: (i % 1024).to_i32(), y: (i % 257).to_i32() }
+        let v = Coordinates { x: (i % 7).to_i32() - 3, y: (i % 11).to_i32() - 5 }
+        if !position.set(mut w, e, p) || !velocity.set(mut w, e, v) { return [] }
+        if i % 13 == 0 && !w.add(e, paused) { return [] }
+        if !w.link(e, member, root) { return [] }
+    }
+    let .Some(temporary) = w.spawn() else { return [] }
+    if !w.despawn(temporary) { return [] }
+    w.compact()
+    w.checkpoint(BRIDGE_SCHEMA, bridge_limits())?
+}
+
+@overflow(wrap)
+priv fn integrate_coordinates(mut p: Coordinates, mut v: Coordinates) {
+    // Explicit modular integer arithmetic gives every valid input word
+    // a defined next state, including deliberately extreme coordinates.
+    v.y += 1
+    p.x += v.x
+    p.y += v.y
+}
+
+priv fn advance_image(bytes: [u8]) -> Vec<u8> fails { becs.CheckpointError } {
+    let limits = bridge_limits()
+    let w = becs.World.from_checkpoint(bytes, BRIDGE_SCHEMA, limits)?
+    let .Some(position) = w.record_at<Coordinates>(0) else { return [] }
+    let .Some(velocity) = w.record_at<Coordinates>(1) else { return [] }
+    let .Some(paused) = w.component_at(2) else { return [] }
+    let .Some(member) = w.relation_at(0) else { return [] }
+    let .Some(root) = w.resolve(1, 1) else { return [] }
+    if position.component().storage() != .Table || velocity.component().storage() != .Table ||
+        paused.storage() != .Sparse || paused.width() != 0 || member.kind() != .Exclusive ||
+        w.len() != AGENTS + 1 || w.in_degree(root) != AGENTS {
+        return []
+    }
+    let targets = w.query(becs.Filter.new().pair(member, root).without(paused))
+    let changed = position.update_with(mut w, targets, velocity, 41) { _, _, mut p, mut v =>
+        integrate_coordinates(mut p, mut v)
+    }
+    if changed != AGENTS - (AGENTS + 12) / 13 { return [] }
+    // Recycling on every step also exercises allocator state across hosts.
+    let .Some(next) = w.spawn() else { return [] }
+    if next.index().to_u64() != AGENTS + 2 || !w.despawn(next) { return [] }
+    w.checkpoint(BRIDGE_SCHEMA, limits)?
+}
+
+priv fn transfer_image(bytes: Vec<u8>, mut out: [u8]) -> u32 {
+    if bytes.len() > out.len() { return 0 }
+    std.slice.copy_from(mut out, bytes).to_u32()
+}
+
+/// Write a complete image or return zero without copying any part of it.
+@export("becs_checkpoint_seed")
+pub fn seed(mut out: [u8]) -> u32 {
+    transfer_image(initial_image() ?? [], mut out)
+}
+
+/// Caller-owned input and output buffers must be disjoint.
+@export("becs_checkpoint_step")
+pub fn advance(frame: [u8], mut out: [u8]) -> u32 {
+    transfer_image(advance_image(frame) ?? [], mut out)
+}
+
+test "portable checkpoint bridge advances typed positions and the allocator" {
+    let first = initial_image()?
+    let second = advance_image(first)?
+    let third = advance_image(second)?
+    assert !first.is_empty() && first.len() == second.len() && second.len() == third.len()
+    assert first != second && second != third
+    let w = becs.World.from_checkpoint(third, BRIDGE_SCHEMA, bridge_limits())?
+    let .Some(key) = w.record_at<Coordinates>(0) else {
+        assert false
+        return
+    }
+    for i in 0..AGENTS {
+        let .Some(e) = w.resolve((i + 2).to_u32(), 1) else {
+            assert false
+            return
+        }
+        let .Some(p) = key.get(w, e) else {
+            assert false
+            return
+        }
+        let ticks = if i % 13 == 0 { 0i32 } else { 2i32 }
+        assert p.x == (i % 1024).to_i32() + ticks * ((i % 7).to_i32() - 3)
+        assert p.y == (i % 257).to_i32() + ticks * ((i % 11).to_i32() - 5) + ticks * (ticks + 1) / 2
+    }
+    let .Some(free) = w.spawn() else {
+        assert false
+        return
+    }
+    assert free.generation() == 4
+    let short = Vec.filled(12, 0xfeu8)
+    assert seed(mut short) == 0 && short[0] == 0xfe
+    assert advance(first.view_of()[1..], mut short) == 0 && short[11] == 0xfe
+}

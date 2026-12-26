@@ -220,3 +220,27 @@ to those tools when necessary. Only the example declares an export. The
 script checks for zero host imports, exercises truncated input and the byte
 limit, and checks the same position-weighted byte sum (`220716`) as the
 native consumer.
+
+## Exchange a live scene between hosts
+
+The [bridge](../examples/checkpoint/bridge.blood) uses typed coordinates and
+velocities, sparse pause tags, exclusive links and a recycled slot. The two
+hosts start independently and exchange their byte images after each of eight
+steps. The [driver](../examples/checkpoint/exchange.py) compares the full
+images byte for byte, checks each step changes the state and rejects damaged
+frames on both hosts. This exercises the simulation and allocator in addition
+to the format's fixed vector.
+
+On Windows with a WebAssembly-capable toolchain, run these commands from the
+repository root. Choose the native compiler for the DLL before setting
+`BLOOD_CC` for WebAssembly if you have different toolchains.
+
+```sh
+blood build checkpoint --release --emit cdylib -o target/checkpoint.dll
+blood build checkpoint --release --emit cdylib --target wasm32-unknown-unknown -o target/becs-checkpoint.wasm
+python examples/checkpoint/exchange.py target/checkpoint.dll target/becs-checkpoint.wasm
+```
+
+On Linux, `sh tools/check-portable.sh` includes the exchange and both
+WebAssembly movement tests. The exported functions belong to the example
+and assume its exact schema. They are separate from the core package.

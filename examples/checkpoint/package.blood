@@ -3,5 +3,5 @@ Package {
     src: "."
     deps: [Dep { name: "becs" }]
     caps: []
-    ffi: Ffi { symbols: ["becs_checkpoint"] }
+    ffi: Ffi { symbols: ["becs_checkpoint", "becs_checkpoint_seed", "becs_checkpoint_step"] }
 }
