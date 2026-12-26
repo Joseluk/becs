@@ -41,7 +41,8 @@ pub fn World.each(w: World, q: Query, size: u64, visit: Batch -> ()) -> u64 {
     if size == 0 { return 0 }
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let n = 0u64
-    for id in plan.tables {
+    let cursor = TableCursor {}
+    while next_table(mut cursor, plan, w.occupied) is .Some(id) {
         let t = w.tables[id]
         let row = 0u64
         while row < t.entities.len() {
@@ -65,8 +66,8 @@ pub fn World.update(
     let width = output.width()
     let whole = plan.filter.rows.is_empty() && version != std.u64.MAX
     let n = 0u64
-    for id in plan.tables {
-        if w.tables[id].entities.is_empty() { continue }
+    let cursor = TableCursor {}
+    while next_table(mut cursor, plan, w.occupied) is .Some(id) {
         let .Some(i) = column_index(w.tables[id], output) else { continue }
         // Move only the buffer header. Read filters still see the original stamps.
         let words = std.mem.replace(mut w.tables[id].columns[i].data, [])

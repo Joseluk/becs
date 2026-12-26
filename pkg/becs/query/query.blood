@@ -4,7 +4,7 @@ namespace becs
 // are stable across moves and empty tables can become populated again.
 priv struct Plan {
     filter: Filter
-    tables: Vec<u64>
+    blocks: Vec<TableBlock>
 }
 
 /// A reusable world-local query. Cloning the handle shares the plan.
@@ -13,11 +13,11 @@ pub struct Query {
 }
 
 pub fn World.query(mut w: World, move filter: Filter) -> Query {
-    let tables = Vec.new<u64>()
+    let blocks = Vec.new<TableBlock>()
     for i in 0..w.tables.len() {
-        if matches_table(filter, w.tables[i]) { tables.push(i) }
+        if matches_table(filter, w.tables[i]) { add_table_match(mut blocks, i) }
     }
-    let plan = Plan { filter: move filter, tables: move tables }
+    let plan = Plan { filter: move filter, blocks: move blocks }
     Query { handle: w.queries.insert(move plan) }
 }
 
@@ -46,7 +46,7 @@ pub fn World.since(mut w: World, q: Query, cursor: u64) -> bool {
 priv fn cache_table(mut w: World, id: u64) {
     let plans = w.queries.values_mut()
     for plan in mut plans {
-        if matches_table(plan.filter, w.tables[id]) { plan.tables.push(id) }
+        if matches_table(plan.filter, w.tables[id]) { add_table_match(mut plan.blocks, id) }
     }
 }
 
@@ -87,7 +87,8 @@ priv fn next_span(
 /// First in normal batch order. Stops at the first matching row without allocating.
 pub fn World.first(w: World, q: Query) -> Option<Entity> {
     let .Some(plan) = w.queries.get_view(q.handle) else { return .None }
-    for id in plan.tables {
+    let cursor = TableCursor {}
+    while next_table(mut cursor, plan, w.occupied) is .Some(id) {
         let t = w.tables[id]
         if next_span(plan.filter, t, w.pools, w.graph, 0, 1) is .Some(span) {
             return .Some(t.entities[span.start])
@@ -99,7 +100,8 @@ pub fn World.first(w: World, q: Query) -> Option<Entity> {
 pub fn World.count(w: World, q: Query) -> u64 {
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let n = 0u64
-    for id in plan.tables {
+    let cursor = TableCursor {}
+    while next_table(mut cursor, plan, w.occupied) is .Some(id) {
         let t = w.tables[id]
         if plan.filter.rows.is_empty() {
             n += t.entities.len()

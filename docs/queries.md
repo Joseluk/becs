@@ -11,8 +11,10 @@ let count = w.update(moving, position, 256) { batch, mut out =>
 
 This example uses one unsigned word per position and velocity. Choose the
 arithmetic and encoding for your own data. Keep queries with their world. A query
-stores a list of matching table IDs, updated as new archetypes appear. Empty
-tables can refill without recompiling. A query does not retain rows or pointers
+stores matching table IDs in groups of 64 bits, updated as new archetypes appear.
+Iteration intersects these groups with a world-wide occupancy mask, skipping
+empty tables in creation order. Refilling an empty table updates one bit,
+independently of the number of queries. A query does not retain rows or pointers
 to data. Call `w.release_query(q)` when a plan is no longer needed. Releasing it
 also invalidates any cloned handles.
 

@@ -64,6 +64,7 @@ priv fn intern_table(mut w: World, move keys: Vec<Component>) -> u64 {
     let id = w.tables.len()
     w.archetypes.insert(keys.clone(), id)
     w.tables.push(new_table(move keys))
+    if id % 64 == 0 { w.occupied.push(0) }
     cache_table(mut w, id)
     id
 }
@@ -80,6 +81,10 @@ priv fn erase_row(mut w: World, table: u64, row: u64) {
     }
     w.tables[table].entities.truncate(last)
     w.tables[table].entered.truncate(last)
+    if last == 0 {
+        let group = table / 64
+        w.occupied[group] = w.occupied[group] ^ table_bit(table)
+    }
     for col in mut w.tables[table].columns { erase_words(mut col, row, last) }
 }
 
@@ -106,6 +111,5 @@ priv fn migrate(mut w: World, e: Entity, key: Component, words: [u64], version: 
     erase_row(mut w, source, row)
     w.slots[index].table = dest
     w.slots[index].row = w.tables[dest].entities.len().to_u32()
-    w.tables[dest].entities.push(e)
-    w.tables[dest].entered.push(w.change)
+    push_entity(mut w, dest, e)
 }

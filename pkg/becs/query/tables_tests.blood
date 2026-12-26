@@ -1,0 +1,83 @@
+namespace becs
+
+test "matching table masks survive empty groups, high bits, clear and reverse refill" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let rare = w.register(.Sparse)
+    let before = w.query(Filter.new().with(x))
+    let selected = Vec.new<Layout>()
+    let excluded = Vec.new<Layout>()
+    let chosen: Vec<u64> = [1, 62, 63, 64, 127, 192, 255, 256, 257, 320, 321]
+    for i in 1u64..=321 {
+        let c = w.register(.Table)
+        if chosen.contains(i) {
+            let .Some(layout) = w.layout([c, x]) else {
+                assert false
+                return
+            }
+            selected.push(move layout)
+        } else {
+            let .Some(layout) = w.layout([c]) else {
+                assert false
+                return
+            }
+            excluded.push(move layout)
+        }
+    }
+    let after = w.query(Filter.new().with(x))
+    assert w.first(before).is_none() && w.count(after) == 0
+    for _ in 0..3 {
+        for layout in excluded {
+            let .Some(e) = w.spawn_in(layout, [2]) else {
+                assert false
+                return
+            }
+            assert w.set(e, rare, 1)
+        }
+        let i = selected.len()
+        while i != 0 {
+            i -= 1
+            let .Some(e) = w.spawn_in(selected[i], [1, chosen[i]]) else {
+                assert false
+                return
+            }
+            assert w.set(e, rare, 2)
+        }
+        assert w.count(before) == chosen.len() && w.count(after) == chosen.len()
+        let order = Vec.new<u64>()
+        let n = w.each(before, 1) { batch =>
+            if batch.column(x) is .Some(values) { order.push(values[0]) }
+        }
+        assert n == chosen.len() && order == chosen
+        assert w.each_sparse(after, rare, 7) { _, values =>
+            for value in values { assert value == 2 }
+        } == chosen.len()
+        assert w.update(after, x, 3) { _, mut values =>
+            for v in mut values { v += 2 }
+        } == chosen.len()
+        let copy = w.snapshot()
+        w.clear()
+        assert w.count(after) == 0 && w.first(before).is_none()
+        assert copy.into_world().count(after) == chosen.len()
+        check_rows(w)
+    }
+}
+
+test "empty, root-only and prefab tables stay separate across all transitions" {
+    let w = World.new()
+    let all = w.query(Filter.new())
+    let templates = w.query(Filter.new().prefabs_only())
+    let x = w.register(.Table)
+    let .Some(prefab) = w.prefab() else {
+        assert false
+        return
+    }
+    let e = spawn_one(mut w)
+    assert w.first(all) == .Some(e) && w.first(templates) == .Some(prefab)
+    assert w.set(e, x, 5) && w.set(prefab, x, 7)
+    assert w.count(all) == 1 && w.count(templates) == 1
+    assert w.remove(e, x) && w.remove(prefab, x)
+    assert w.first(all) == .Some(e) && w.first(templates) == .Some(prefab)
+    w.clear()
+    check_rows(w)
+}

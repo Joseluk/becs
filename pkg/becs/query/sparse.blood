@@ -4,8 +4,7 @@ namespace becs
 // Plan tables are sorted by creation ID. Only the pool's members need a test.
 priv fn matches_member(w: World, plan: Plan, e: Entity) -> bool {
     let slot = w.slots[e.slot.to_u64() - 1]
-    let found = plan.tables.binary_search(slot.table) ?? std.u64.MAX
-    if found == std.u64.MAX { return false }
+    if !includes_table(plan, slot.table) { return false }
     matches_row(plan.filter, w.tables[slot.table], w.pools, w.graph, slot.row.to_u64())
 }
 
