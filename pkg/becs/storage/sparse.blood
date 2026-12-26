@@ -1,0 +1,95 @@
+namespace becs
+
+// Following EnTT, page the sparse index and keep the values packed. Keep
+// full identities on the dense side so a recycled slot cannot hit an old row.
+priv const PAGE_SIZE: u64 = 256
+
+@derive(Copy)
+priv struct Neighbors {
+    prev: u64
+    next: u64
+}
+
+priv struct Sparse {
+    pages: Vec<Vec<u32>>
+    entities: Vec<Entity>
+    column: Column
+    links: Vec<Neighbors>
+}
+
+priv fn new_sparse(c: Component) -> Sparse {
+    Sparse { pages: [], entities: [], column: new_column(c), links: [] }
+}
+
+priv fn sparse_row(pool: Sparse, e: Entity) -> Option<u64> {
+    let index = e.slot.to_u64() - 1
+    let page = index / PAGE_SIZE
+    if page >= pool.pages.len() || pool.pages[page].is_empty() { return .None }
+    let entry = pool.pages[page][index % PAGE_SIZE]
+    if entry == 0 { return .None }
+    let row = entry.to_u64() - 1
+    if pool.entities[row] == e { .Some(row) } else { .None }
+}
+
+priv fn set_entry(mut pool: Sparse, e: Entity, entry: u32) {
+    let index = e.slot.to_u64() - 1
+    let page = index / PAGE_SIZE
+    if page >= pool.pages.len() {
+        pool.pages.reserve(page + 1 - pool.pages.len())
+        while pool.pages.len() <= page { pool.pages.push([]) }
+    }
+    if pool.pages[page].is_empty() {
+        pool.pages[page] = Vec.filled(PAGE_SIZE, 0u32)
+    }
+    pool.pages[page][index % PAGE_SIZE] = entry
+}
+
+// Doubly link memberships by pool number. Removing an entity visits only
+// the pools it actually belongs to, irrespective of how many are registered.
+priv fn set_sparse(mut w: World, e: Entity, pool: u64, words: [u64], version: u64) {
+    let p = pool - 1
+    if sparse_row(w.pools[p], e) is .Some(row) {
+        replace_words(mut w.pools[p].column, row, words, version)
+        return
+    }
+    let index = e.slot.to_u64() - 1
+    let head = w.slots[index].sparse
+    if head != 0 {
+        let row = sparse_row(w.pools[head - 1], e) ?? 0
+        w.pools[head - 1].links[row].prev = pool
+    }
+    w.slots[index].sparse = pool
+    w.pools[p].links.push(Neighbors { prev: 0, next: head })
+    w.pools[p].entities.push(e)
+    let entry = w.pools[p].entities.len().to_u32()
+    set_entry(mut w.pools[p], e, entry)
+    append_words(mut w.pools[p].column, words, Change { added: version, written: version })
+}
+
+priv fn drop_sparse(mut w: World, e: Entity, pool: u64) -> bool {
+    let p = pool - 1
+    let .Some(row) = sparse_row(w.pools[p], e) else { return false }
+    let link = w.pools[p].links[row]
+    if link.prev == 0 {
+        w.slots[e.slot.to_u64() - 1].sparse = link.next
+    } else {
+        let i = sparse_row(w.pools[link.prev - 1], e) ?? 0
+        w.pools[link.prev - 1].links[i].next = link.next
+    }
+    if link.next != 0 {
+        let i = sparse_row(w.pools[link.next - 1], e) ?? 0
+        w.pools[link.next - 1].links[i].prev = link.prev
+    }
+    let last = w.pools[p].entities.len() - 1
+    if row != last {
+        let moved = w.pools[p].entities[last]
+        w.pools[p].entities[row] = moved
+        w.pools[p].links[row] = w.pools[p].links[last]
+        set_entry(mut w.pools[p], moved, (row + 1).to_u32())
+    }
+    set_entry(mut w.pools[p], e, 0)
+    w.pools[p].entities.truncate(last)
+    w.pools[p].links.truncate(last)
+    erase_words(mut w.pools[p].column, row, last)
+    true
+}

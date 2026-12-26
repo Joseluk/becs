@@ -1,0 +1,84 @@
+namespace becs
+
+// The oracle has no tables, generations, sparse pages or reverse index. Each
+// logical actor simply owns one optional scalar per key in a rectangular grid.
+@overflow(wrap)
+priv fn draw(mut state: u64, limit: u64) -> u64 {
+    state = state * 6364136223846793005 + 1442695040888963407
+    (state >> 32) % limit
+}
+
+priv fn check_rows(w: World) {
+    let count = 0u64
+    for t in 0..w.tables.len() {
+        let table = w.tables[t]
+        count += table.entities.len()
+        for row in 0..table.entities.len() {
+            let e = table.entities[row]
+            assert w.alive(e)
+            let slot = w.slots[e.index().to_u64() - 1]
+            assert slot.table == t
+            assert slot.row.to_u64() == row
+        }
+        for col in table.columns {
+            assert col.changes.len() == table.entities.len()
+            assert col.data.len() == table.entities.len() * col.key.width()
+        }
+    }
+    assert count == w.len()
+    for pool in w.pools {
+        assert pool.entities.len() == pool.links.len()
+        assert pool.entities.len() == pool.column.changes.len()
+        for row in 0..pool.entities.len() {
+            let e = pool.entities[row]
+            assert w.alive(e)
+            assert sparse_row(pool, e) == .Some(row)
+        }
+    }
+}
+
+test "mixed storage matches a flat reference through churn" (seed: u64) {
+    let state = seed
+    let n = 67u64
+    let width = 8u64
+    let w = World.with_limit(n.to_u32())
+    let ids = Vec.with_capacity<Entity>(n)
+    let keys = Vec.with_capacity<Component>(width)
+    for i in 0..n { ids.push(spawn_one(mut w)) }
+    for i in 0..width {
+        let storage = if i % 2 == 0 { Storage.Table } else { Storage.Sparse }
+        keys.push(w.register(storage))
+    }
+    let grid = Vec.filled<Option<u64>>(n * width, .None)
+    for step in 0u64..4096 {
+        let i = draw(mut state, n)
+        let j = draw(mut state, width)
+        let row = i * width
+        let e = ids[i]
+        let c = keys[j]
+        let op = draw(mut state, 10)
+        if op == 0 {
+            assert w.despawn(e)
+            let next = spawn_one(mut w)
+            assert !w.alive(e) && !w.set(e, c, step) && !w.remove(e, c)
+            ids[i] = next
+            for k in 0..width { grid[row + k] = .None }
+        } else if op <= 3 {
+            assert w.remove(e, c) == grid[row + j].is_some()
+            grid[row + j] = .None
+        } else {
+            assert w.set(e, c, step)
+            grid[row + j] = .Some(step)
+        }
+        for k in 0..width {
+            assert w.get(ids[i], keys[k]) == grid[row + k]
+        }
+        if step % 128 == 0 { check_rows(w) }
+    }
+    for i in 0..n {
+        for j in 0..width {
+            assert w.get(ids[i], keys[j]) == grid[i * width + j]
+        }
+    }
+    check_rows(w)
+}

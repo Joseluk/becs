@@ -1,0 +1,159 @@
+namespace becs
+
+test "add, replace, migrate, remove and despawn preserve all other rows" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Table)
+    let z = w.register(.Table)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    assert w.set(a, z, 42)
+    assert w.set(a, x, 9)
+    assert w.set(b, x, 10)
+    assert w.set(b, z, 43)
+    let az = w.change_of(a, z)
+    assert w.slots[0].table == w.slots[1].table
+    assert w.set(a, y, 35)
+    assert w.set(b, z, 44)
+    assert w.get(b, z) == .Some(44)
+    assert w.get(a, z) == .Some(42)
+    assert w.get(a, y) == .Some(35)
+    assert w.get(a, x) == .Some(9)
+    assert w.remove(a, y)
+    assert !w.remove(a, y)
+    assert w.change_of(a, z) == az
+    assert w.despawn(b)
+    assert w.get(a, z) == .Some(42)
+    assert w.remove(a, x)
+    assert w.get(a, x).is_none()
+    assert w.remove(a, z)
+    assert w.set(c, y, 7)
+    assert w.get(c, y) == .Some(7)
+    assert w.len() == 2
+}
+
+test "wrong width and stale handles cannot change data or the version" {
+    for storage in [Storage.Table, Storage.Sparse] {
+        let w = World.new()
+        let c = w.register(storage)
+        let tag = w.register_words(storage, 0)
+        let wide = w.register_words(storage, 3)
+        let e = spawn_one(mut w)
+        let words: [u64; 3] = [9, 0, std.u64.MAX]
+        assert c.storage() == storage
+        assert w.set(e, c, 0)
+        assert w.add(e, tag)
+        assert w.set_words(e, wide, words)
+        assert w.has(e, tag)
+        assert w.get(e, tag).is_none()
+        assert w.get(e, wide).is_none()
+        let v = w.version()
+        assert !w.add(e, c)
+        assert !w.set(e, tag, 1)
+        assert !w.set(e, wide, 8)
+        assert !w.set_words(e, c, words)
+        assert w.add(e, tag)
+        assert w.version() == v
+        let .Some(read) = w.get_words(e, wide) else {
+            assert false
+            return
+        }
+        assert read.len() == 3 && read[0] == 9 && read[1] == 0 && read[2] == std.u64.MAX
+        assert w.despawn(e)
+        let fresh = spawn_one(mut w)
+        assert !w.has(fresh, c) && !w.has(fresh, tag) && !w.has(fresh, wide)
+        assert w.set(fresh, c, 19)
+        let before = w.version()
+        assert !w.set(e, c, 20)
+        assert !w.set_words(e, wide, words)
+        assert !w.add(e, tag)
+        assert !w.remove(e, c)
+        assert w.get(e, c).is_none()
+        assert w.version() == before
+        assert w.get(fresh, c) == .Some(19)
+    }
+}
+
+test "a record keeps its complete width across compaction and writes" {
+    for storage in [Storage.Table, Storage.Sparse] {
+        let w = World.new()
+        let wide = w.register_words(storage, 3)
+        let a = spawn_one(mut w)
+        let b = spawn_one(mut w)
+        let first: [u64; 3] = [1, 2, 3]
+        let second: [u64; 3] = [4, 5, 6]
+        assert w.set_words(a, wide, first)
+        assert w.set_words(b, wide, first)
+        assert w.set_words(b, wide, second)
+        let stamp = w.change_of(b, wide)
+        assert w.remove(a, wide)
+        let .Some(read) = w.get_words(b, wide) else {
+            assert false
+            return
+        }
+        assert read[0] == 4 && read[1] == 5 && read[2] == 6
+        assert w.change_of(b, wide) == stamp
+    }
+}
+
+test "sparse membership unlinks the middle, tail and head across page boundaries" {
+    let w = World.new()
+    let a = w.register(.Sparse)
+    let b = w.register(.Sparse)
+    let c = w.register(.Sparse)
+    let ids = Vec.new<Entity>()
+    for i in 0u64..1025 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if i % 256 == 0 || i % 256 == 255 {
+            assert w.set(e, a, i)
+            assert w.set(e, b, i + 1)
+            assert w.set(e, c, i + 2)
+        }
+    }
+    assert w.tables.len() == 1
+    assert w.remove(ids[255], b)
+    assert w.remove(ids[256], a)
+    assert w.remove(ids[511], c)
+    assert w.despawn(ids[0])
+    assert w.get(ids[1024], a) == .Some(1024)
+    assert w.get(ids[255], c) == .Some(257)
+    assert w.get(ids[256], b) == .Some(257)
+    assert w.get(ids[511], a) == .Some(511)
+    for i in 1..ids.len() { assert w.despawn(ids[i]) }
+    for pool in w.pools { assert pool.entities.is_empty() }
+    assert w.is_empty()
+}
+
+test "keys beyond a machine word remain distinct" {
+    let w = World.new()
+    let keys = Vec.new<Component>()
+    let e = spawn_one(mut w)
+    for i in 0u64..130 {
+        let c = w.register(.Table)
+        keys.push(c)
+        assert w.set(e, c, i)
+    }
+    for i in 0..keys.len() {
+        assert w.get(e, keys[i]) == .Some(i)
+        assert w.remove(e, keys[i])
+    }
+    assert w.slots[0].table == 0
+}
+
+test "an unknown key or mismatched layout never indexes another pool" {
+    let w = World.new()
+    let other = World.new()
+    let x = other.register(.Sparse)
+    let y = other.register(.Table)
+    let e = spawn_one(mut w)
+    let c = w.register(.Table)
+    assert !w.set(e, x, 1)
+    assert !w.set(e, y, 2)
+    assert !w.remove(e, x)
+    assert !w.has(e, y)
+    assert w.get(e, x).is_none()
+    assert w.set(e, c, 3)
+    assert w.get(e, c) == .Some(3)
+}

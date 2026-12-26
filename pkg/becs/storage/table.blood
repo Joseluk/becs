@@ -1,0 +1,90 @@
+namespace becs
+
+// Following Flecs, keep one table per distinct combination. A key toggles
+// between the same two tables in either direction, so cache both edges.
+priv struct Table {
+    signature: Vec<Component>
+    entities: Vec<Entity>
+    columns: Vec<Column>
+    edges: Map<u64, u64>
+}
+
+priv fn new_table(move signature: Vec<Component>) -> Table {
+    let columns = Vec.with_capacity<Column>(signature.len())
+    for c in signature { columns.push(new_column(c)) }
+    Table { signature: move signature, entities: [], columns: move columns, edges: Map.new() }
+}
+
+priv fn lower_bound(signature: Vec<Component>, id: u64) -> u64 {
+    let lo = 0u64
+    let hi = signature.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if signature[mid].id < id { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn column_index(table: Table, c: Component) -> Option<u64> {
+    let i = lower_bound(table.signature, c.id)
+    if i < table.signature.len() && table.signature[i] == c { return .Some(i) }
+    .None
+}
+
+priv fn transition(mut w: World, source: u64, c: Component) -> u64 {
+    if w.tables[source].edges.get_cloned(c.id) is .Some(dest) { return dest }
+    let keys = w.tables[source].signature.clone()
+    let i = lower_bound(keys, c.id)
+    if i < keys.len() && keys[i] == c {
+        keys.remove(i) ?? c
+    } else {
+        keys.insert(i, c) ?? ()
+    }
+    let dest = w.archetypes.get_cloned(keys) ?? w.tables.len()
+    if dest == w.tables.len() {
+        w.archetypes.insert(keys.clone(), dest)
+        w.tables.push(new_table(move keys))
+    }
+    w.tables[source].edges.insert(c.id, dest)
+    w.tables[dest].edges.insert(c.id, source)
+    dest
+}
+
+// Compact the entire row together, including change stamps. Repair the
+// displaced entity's back pointer even when moving out of the empty archetype.
+priv fn erase_row(mut w: World, table: u64, row: u64) {
+    let last = w.tables[table].entities.len() - 1
+    if row != last {
+        let moved = w.tables[table].entities[last]
+        w.tables[table].entities[row] = moved
+        w.slots[moved.slot.to_u64() - 1].row = row.to_u32()
+    }
+    w.tables[table].entities.truncate(last)
+    for col in mut w.tables[table].columns { erase_words(mut col, row, last) }
+}
+
+priv fn migrate(mut w: World, e: Entity, key: Component, words: [u64], version: u64) {
+    let index = e.slot.to_u64() - 1
+    let slot = w.slots[index]
+    let source = slot.table
+    let row = slot.row.to_u64()
+    let dest = transition(mut w, source, key)
+    // Lend the source and own the destination. No raw pointers or cloned rows.
+    let columns = std.mem.replace(mut w.tables[dest].columns, [])
+    let i = 0u64
+    for col in mut columns {
+        if col.key == key {
+            append_words(mut col, words, Change { added: version, written: version })
+        } else {
+            if w.tables[source].columns[i].key == key { i += 1 }
+            let old = w.tables[source].columns[i]
+            append_words(mut col, column_words(old, row), old.changes[row])
+            i += 1
+        }
+    }
+    w.tables[dest].columns = move columns
+    erase_row(mut w, source, row)
+    w.slots[index].table = dest
+    w.slots[index].row = w.tables[dest].entities.len().to_u32()
+    w.tables[dest].entities.push(e)
+}

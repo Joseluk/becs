@@ -1,0 +1,33 @@
+namespace becs
+
+@derive(Copy, Eq)
+priv struct Offset {
+    x: i32
+    y: i32
+}
+
+impl Word for Offset {
+    fn pack(p: Offset) -> u64 {
+        p.x.to_u32().to_u64() | (p.y.to_u32().to_u64() << 32)
+    }
+
+    fn unpack(bits: u64) -> Offset {
+        Offset { x: bits.to_i32(), y: (bits >> 32).to_i32() }
+    }
+}
+
+test "typed keys round trip full signed words and share query keys" {
+    let w = World.new()
+    let k = w.key<Offset>(.Table)
+    let other = w.key<Offset>(.Sparse)
+    let e = spawn_one(mut w)
+    let p = Offset { x: std.i32.MIN, y: std.i32.MAX }
+    assert k.set(mut w, e, p)
+    assert k.get(w, e) == .Some(p)
+    assert w.get(e, k.component()) == .Some(p.pack())
+    assert other.get(w, e).is_none()
+    assert other.set(mut w, e, p)
+    assert k.remove(mut w, e)
+    assert k.get(w, e).is_none()
+    assert other.get(w, e) == .Some(p)
+}

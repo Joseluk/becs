@@ -37,7 +37,7 @@ It follows [Flecs](https://github.com/SanderMertens/flecs) at v4.2.0, [`6566d4b`
 The plan, in this order:
 
 - [x] **Entities:** [generational ids, recycling and stale reference rejection](docs/identity.md).
-- [ ] **Storage:** tables for each archetype, and sparse sets for what changes often.
+- [x] **Storage:** [archetype tables, typed keys, fixed-width records, tags and sparse sets](docs/storage.md).
 - [ ] **Queries:** cached, in batches that suit SIMD, with filters for what was added or changed.
 - [ ] **Systems:** a schedule made from what each one reads and writes, on one thread or on several.
 - [ ] **Relations:** parents, owners and any other pair, and prefabs.

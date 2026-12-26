@@ -28,8 +28,10 @@ host out-of-memory conditions.
 ## Consumer example
 
 The [consumer test](../examples/lifecycle/lifecycle_tests.blood) exercises this API
-across a package boundary. Use `Dep { name: "becs", source: .Path { path: "../../pkg/becs" } }`
-in a local package, adjusting the relative path. The path ends at the library manifest.
+across a package boundary. Place the consumer and `pkg/becs` in the same Blood
+workspace and add `Dep { name: "becs" }` to the consumer's `deps`. Blood 0.0.23
+rejects local paths outside the workspace. For a standalone check, copy just
+`pkg/becs` into an ignored test workspace alongside the consumer.
 Keep a full `Entity` as a key. For a lookup by external parts, validate the pair first.
 
 ```blood

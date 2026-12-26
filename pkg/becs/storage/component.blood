@@ -1,0 +1,169 @@
+namespace becs
+
+/// Table components determine the archetype. Sparse components can change independently.
+@derive(Copy, Eq, Show)
+pub enum Storage { Table, Sparse }
+
+/// A world-local component key. Width is the number of 64-bit words per entity.
+@derive(Copy, Eq, Hash, Show)
+pub struct Component {
+    priv id: u64
+    priv pool: u64
+    priv words: u16
+}
+
+pub fn Component.width(c: Component) -> u64 { c.words.to_u64() }
+
+pub fn Component.storage(c: Component) -> Storage {
+    if c.pool == 0 { .Table } else { .Sparse }
+}
+
+/// Register a distinct one-word component. Equal values can have different keys.
+pub fn World.register(mut w: World, storage: Storage) -> Component {
+    w.register_words(storage, 1)
+}
+
+/// Width zero registers a tag. No data buffer is allocated for its values.
+pub fn World.register_words(mut w: World, storage: Storage, width: u16) -> Component {
+    let pool = if storage == .Sparse { w.pools.len() + 1 } else { 0 }
+    let c = Component { id: w.components.len(), pool, words: width }
+    w.components.push(c)
+    if pool != 0 { w.pools.push(new_sparse(c)) }
+    c
+}
+
+priv fn known(w: World, c: Component) -> bool {
+    c.id < w.components.len() && w.components[c.id] == c
+}
+
+/// A cursor for added and changed filters. Set and batch writes count even on equal values.
+pub fn World.version(w: World) -> u64 { w.change }
+
+priv fn next_change(mut w: World) -> u64 {
+    if w.change < std.u64.MAX { w.change += 1 }
+    w.change
+}
+
+@derive(Copy, Eq, Show)
+pub struct Change {
+    pub added: u64
+    pub written: u64
+}
+
+priv struct Column {
+    key: Component
+    data: Vec<u64>
+    changes: Vec<Change>
+}
+
+priv fn new_column(c: Component) -> Column {
+    Column { key: c, data: [], changes: [] }
+}
+
+priv fn append_words(mut col: Column, words: [u64], change: Change) {
+    if col.key.words == 1 {
+        col.data.push(words[0])
+    } else {
+        for word in words { col.data.push(word) }
+    }
+    col.changes.push(change)
+}
+
+priv fn replace_words(mut col: Column, row: u64, words: [u64], version: u64) {
+    let start = row * col.key.width()
+    for i in 0..words.len() { col.data[start + i] = words[i] }
+    col.changes[row].written = version
+}
+
+priv fn column_words(col: Column, row: u64) -> [u64] {
+    let width = col.key.width()
+    let start = row * width
+    col.data.view_of()[start..start + width]
+}
+
+priv fn erase_words(mut col: Column, row: u64, last: u64) {
+    let width = col.key.width()
+    if row != last {
+        col.changes[row] = col.changes[last]
+        col.data.copy_within(row * width, last * width, width)
+    }
+    col.data.truncate(last * width)
+    col.changes.truncate(last)
+}
+
+/// Set or replace a scalar. A stale entity, unknown key or wrong width changes nothing.
+pub fn World.set(mut w: World, e: Entity, c: Component, value: u64) -> bool {
+    let words: [u64; 1] = [value]
+    w.set_words(e, c, words)
+}
+
+/// Add a tag. Adding an existing tag is idempotent.
+pub fn World.add(mut w: World, e: Entity, tag: Component) -> bool {
+    if tag.words != 0 { return false }
+    if w.has(e, tag) { return true }
+    let empty: [u64; 0] = []
+    w.set_words(e, tag, empty)
+}
+
+pub fn World.set_words(mut w: World, e: Entity, c: Component, words: [u64]) -> bool {
+    if !w.alive(e) || !known(w, c) || words.len() != c.width() { return false }
+    let version = next_change(mut w)
+    if c.pool != 0 {
+        set_sparse(mut w, e, c.pool, words, version)
+    } else {
+        let slot = w.slots[e.slot.to_u64() - 1]
+        if column_index(w.tables[slot.table], c) is .Some(i) {
+            replace_words(mut w.tables[slot.table].columns[i], slot.row.to_u64(), words, version)
+        } else {
+            migrate(mut w, e, c, words, version)
+        }
+    }
+    true
+}
+
+pub fn World.remove(mut w: World, e: Entity, c: Component) -> bool {
+    if !w.alive(e) || !known(w, c) { return false }
+    if c.pool != 0 { return drop_sparse(mut w, e, c.pool) }
+    let slot = w.slots[e.slot.to_u64() - 1]
+    if column_index(w.tables[slot.table], c).is_none() { return false }
+    let empty: [u64; 0] = []
+    migrate(mut w, e, c, empty, w.change)
+    true
+}
+
+pub fn World.has(w: World, e: Entity, c: Component) -> bool {
+    w.change_of(e, c).is_some()
+}
+
+pub fn World.change_of(w: World, e: Entity, c: Component) -> Option<Change> {
+    if !w.alive(e) || !known(w, c) { return .None }
+    if c.pool != 0 {
+        let pool = w.pools[c.pool - 1]
+        let .Some(row) = sparse_row(pool, e) else { return .None }
+        return .Some(pool.column.changes[row])
+    }
+    let slot = w.slots[e.slot.to_u64() - 1]
+    let t = w.tables[slot.table]
+    let .Some(i) = column_index(t, c) else { return .None }
+    .Some(t.columns[i].changes[slot.row.to_u64()])
+}
+
+pub fn World.get(w: World, e: Entity, c: Component) -> Option<u64> {
+    if c.words != 1 { return .None }
+    let .Some(words) = w.get_words(e, c) else { return .None }
+    .Some(words[0])
+}
+
+/// Borrow a complete fixed-width record. The borrow cannot outlive a structural edit.
+pub fn World.get_words(w: World, e: Entity, c: Component) -> Option<[u64]> from { w } {
+    if !w.alive(e) || !known(w, c) { return .None }
+    if c.pool != 0 {
+        let pool = w.pools[c.pool - 1]
+        let .Some(row) = sparse_row(pool, e) else { return .None }
+        return .Some(column_words(w.pools[c.pool - 1].column, row))
+    }
+    let slot = w.slots[e.slot.to_u64() - 1]
+    let t = w.tables[slot.table]
+    let .Some(i) = column_index(t, c) else { return .None }
+    .Some(column_words(w.tables[slot.table].columns[i], slot.row.to_u64()))
+}

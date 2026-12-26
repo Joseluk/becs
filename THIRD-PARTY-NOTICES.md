@@ -3,6 +3,10 @@
 becs uses Flecs as a behavioral reference. The Blood implementation and its tests are written
 independently. Keep the upstream license here and identify any future ports at their source.
 
+The designs of [EnTT](https://github.com/skypjack/entt/blob/master/LICENSE) and
+[Bevy ECS](https://github.com/bevyengine/bevy/tree/main/crates/bevy_ecs) also inform
+the storage and scheduling choices. Neither library is bundled in the Blood package.
+
 ## Flecs
 
 [Flecs](https://github.com/SanderMertens/flecs) is available under the MIT License:

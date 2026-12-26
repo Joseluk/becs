@@ -1,0 +1,35 @@
+namespace becs
+
+/// A lossless one-word representation. Implement unpack for every possible bit pattern.
+/// Implementations can be plain arithmetic, with no pointer casts or allocation.
+pub trait Word {
+    fn pack(value: Self) -> u64
+    fn unpack(bits: u64) -> Self from {}
+}
+
+/// The type parameter keeps a component's encoding with its key.
+@derive(Copy)
+pub struct Key<T> {
+    priv key: Component
+}
+
+pub fn World.key<T: Word>(mut w: World, storage: Storage) -> Key<T> {
+    Key { key: w.register(storage) }
+}
+
+/// Use the untyped key for filters and bulk access to the encoded words.
+pub fn Key.component<T>(k: Key<T>) -> Component { k.key }
+
+pub fn Key.set<T: Word>(k: Key<T>, mut w: World, e: Entity, value: T) -> bool {
+    w.set(e, k.key, Word.pack(value))
+}
+
+pub fn Key.get<T: Word>(k: Key<T>, w: World, e: Entity) -> Option<T> {
+    let .Some(bits) = w.get(e, k.key) else { return .None }
+    let value: T = Word.unpack(bits)
+    .Some(move value)
+}
+
+pub fn Key.remove<T>(k: Key<T>, mut w: World, e: Entity) -> bool {
+    w.remove(e, k.key)
+}
