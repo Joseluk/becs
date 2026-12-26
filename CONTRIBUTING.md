@@ -21,6 +21,20 @@ identity fields, invalidated records, conflicting edits and escaping batch views
 The [comparison instructions](benchmarks/reference/README.md) cover the scalar
 models and optional external clients.
 
+## Platform checks
+
+* `sh tools/check-portable.sh` on Linux builds a native library and both WebAssembly
+  variants. Install LLVM with WebAssembly, LLD and Node.js 22. See the
+  [checkpoint exchange](docs/checkpoints.md#exchange-a-live-scene-between-hosts).
+* `sh tools/check-android.sh` on Linux x86-64 uses the Android NDK under
+  `ANDROID_NDK_HOME` to link an ARM64 shared library and check its exported symbol.
+* `sh tools/check-ios.sh` on Apple Silicon uses Xcode to link device and simulator
+  static libraries and C clients. It creates a temporary iPhone simulator from an
+  installed runtime, runs the checks and removes that simulator on exit.
+
+Use the [Blood 0.0.23 target matrix](https://github.com/anomalyco/blood/blob/v0.0.23/docs/targets.md)
+when choosing an output format. Physical-device testing is a separate step.
+
 ## Follow Flecs
 
 [Flecs](https://github.com/SanderMertens/flecs) is the reference for what an operation does. When becs does something
