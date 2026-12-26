@@ -58,6 +58,13 @@ and 49%. No samples were removed. The first client rotates for mixed
 workloads. The movement runner keeps a fixed order. Each run starts a
 new process. No speed claim extends to other scenes, hosts or compilers.
 
+A [second complete series](repeat) uses the same executables, sizes and order.
+The CPU readings for its three mixed workloads were 62%, 59% and 87%.
+For example, the median for becs relationships was 276.146 ms on the repeat
+compared with 362.466 ms on the first run. Keep both series when assessing
+host noise. Use `python benchmarks/report.py benchmarks/results/975b178/repeat`
+for the second set of 248 samples.
+
 Recalculate all 248 recorded samples without network or build tools.
 
 ```sh
