@@ -1,0 +1,15 @@
+[package]
+name = "bevy-movement"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "bevy-movement"
+path = "movement.rs"
+
+[dependencies]
+bevy_ecs = { version = "=0.18.1", default-features = false, features = ["std"] }
+
+[profile.release]
+codegen-units = 1
