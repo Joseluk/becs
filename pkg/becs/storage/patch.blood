@@ -1,0 +1,208 @@
+namespace becs
+
+// The first edit of a source signature prepares a direct transfer into the
+// final table. A patch never constructs the intermediate key combinations.
+@derive(Copy)
+priv enum Transfer {
+    Keep(u64)
+    Insert(u64)
+    Replace { column: u64, offset: u64 }
+}
+
+priv struct Route {
+    source: Vec<Component>
+    target: Vec<Component>
+    table: u64
+    transfers: Vec<Transfer>
+}
+
+/// A reusable set of whole-record writes and required removals.
+pub struct Patch {
+    priv fields: Vec<Field>
+    priv removed: Vec<Component>
+    priv width: u64
+    priv dense: bool
+    priv routes: Map<u64, Route>
+}
+
+/// Keys must be distinct across both lists. Values follow the write list,
+/// with no words for tags. Sparse and table keys may be freely mixed.
+pub fn World.patch(w: World, writes: [Component], removes: [Component]) -> Option<Patch> {
+    if writes.len() > w.components.len() || removes.len() > w.components.len() - writes.len() {
+        return .None
+    }
+    let seen = Set.new<Component>()
+    let fields = Vec.with_capacity<Field>(writes.len())
+    let dense = false
+    let width = 0u64
+    for c in writes {
+        if !known(w, c) || !seen.insert(c) { return .None }
+        if c.pool == 0 { dense = true }
+        fields.push(Field { key: c, offset: width })
+        width += c.width()
+    }
+    for c in removes {
+        if !known(w, c) || !seen.insert(c) { return .None }
+        if c.pool == 0 { dense = true }
+    }
+    .Some(Patch { fields: move fields, removed: removes.to_vec(), width, dense, routes: Map.new() })
+}
+
+pub fn Patch.width(p: Patch) -> u64 { p.width }
+
+/// Drop prepared transfers while keeping the original edit declaration.
+pub fn Patch.clear_cache(mut p: Patch) { p.routes = Map.new() }
+
+priv fn valid_edit(w: World, p: Patch, e: Entity) -> bool {
+    if !w.alive(e) { return false }
+    for field in p.fields { if !known(w, field.key) { return false } }
+    for c in p.removed { if !w.has(e, c) { return false } }
+    true
+}
+
+priv fn route_matches(w: World, source: u64, route: Route) -> bool {
+    route.table < w.tables.len() && route.source == w.tables[source].signature &&
+        route.target == w.tables[route.table].signature
+}
+
+priv fn prepare_route(mut w: World, p: Patch, source: u64) -> Route {
+    let offsets = Map.new<Component, u64>()
+    let target = Vec.new<Component>()
+    let removed = Set.new<Component>()
+    for c in p.removed { let _ = removed.insert(c) }
+    for c in w.tables[source].signature {
+        if !removed.contains(c) { target.push(c) }
+    }
+    for f in p.fields {
+        if f.key.pool != 0 { continue }
+        offsets.insert(f.key, f.offset)
+        if column_index(w.tables[source], f.key).is_none() { target.push(f.key) }
+    }
+    target.sort_unstable_by { a, b => a.id.cmp(b.id) }
+    let transfers = Vec.with_capacity<Transfer>(target.len())
+    for c in target {
+        let old = column_index(w.tables[source], c)
+        if offsets.get_cloned(c) is .Some(offset) {
+            if old is .Some(column) {
+                transfers.push(.Replace { column, offset })
+            } else {
+                transfers.push(.Insert(offset))
+            }
+        } else {
+            // Every destination column without an assignment survived from the source.
+            transfers.push(.Keep(old ?? 0))
+        }
+    }
+    let table = intern_table(mut w, target.clone())
+    Route {
+        source: w.tables[source].signature.clone(), target: move target, table
+        transfers: move transfers
+    }
+}
+
+priv fn transfer_record(
+    mut dest: Column, old: Table, row: u64, transfer: Transfer, words: [u64], version: u64
+) {
+    let width = dest.key.width()
+    match transfer {
+        .Keep(i) => append_words(mut dest, column_words(old.columns[i], row), table_change(old, i, row)),
+        .Insert(offset) => {
+            let stamp = Change { added: version, written: version }
+            append_words(mut dest, words[offset..offset + width], stamp)
+        },
+        .Replace { column, offset } => {
+            let stamp = Change { added: old.columns[column].changes[row].added, written: version }
+            append_words(mut dest, words[offset..offset + width], stamp)
+        },
+    }
+}
+
+priv fn transfer_row(mut w: World, e: Entity, route: Route, words: [u64], version: u64) {
+    let index = e.slot.to_u64() - 1
+    let slot = w.slots[index]
+    let source = slot.table
+    let row = slot.row.to_u64()
+    let dest = route.table
+    if source == dest {
+        for step in route.transfers {
+            if step is .Replace { column, offset } {
+                let end = offset + w.tables[dest].columns[column].key.width()
+                replace_words(mut w.tables[dest].columns[column], row, words[offset..end], version)
+            }
+        }
+        return
+    }
+    prepare_columns(mut w.tables[dest])
+    let columns = std.mem.replace(mut w.tables[dest].columns, [])
+    for i in 0..columns.len() {
+        transfer_record(mut columns[i], w.tables[source], row, route.transfers[i], words, version)
+    }
+    w.tables[dest].columns = move columns
+    erase_row(mut w, source, row)
+    w.slots[index].table = dest
+    w.slots[index].row = w.tables[dest].entities.len().to_u32()
+    push_entity(mut w, dest, e)
+}
+
+priv fn apply_table_edit(mut p: Patch, mut w: World, e: Entity, words: [u64], version: u64) {
+    let source = w.slots[e.slot.to_u64() - 1].table
+    let usable = match p.routes.get_view(source) {
+        .Some(route) => route_matches(w, source, route),
+        .None => false,
+    }
+    if !usable {
+        let route = prepare_route(mut w, p, source)
+        p.routes.insert(source, move route)
+    }
+    let .Some(route) = p.routes.get_view(source) else {
+        assert false
+        return
+    }
+    transfer_row(mut w, e, route, words, version)
+}
+
+priv fn apply_edit(mut p: Patch, mut w: World, e: Entity, words: [u64], version: u64) {
+    if p.dense { apply_table_edit(mut p, mut w, e, words, version) }
+    for c in p.removed {
+        if c.pool != 0 { drop_sparse(mut w, e, c.pool) }
+        if w.removals.limit != 0 {
+            record_removal(mut w.removals, .Component { entity: e, key: c })
+        }
+    }
+    for field in p.fields {
+        if field.key.pool == 0 { continue }
+        let start = field.offset
+        let end = start + field.key.width()
+        set_sparse(mut w, e, field.key.pool, words[start..end], version)
+    }
+}
+
+/// Apply all changes or reject the request before changing any world state.
+pub fn Patch.apply(mut p: Patch, mut w: World, e: Entity, words: [u64]) -> bool {
+    if p.width != words.len() || !valid_edit(w, p, e) { return false }
+    let version = if p.fields.is_empty() { w.change } else { next_change(mut w) }
+    apply_edit(mut p, mut w, e, words, version)
+    true
+}
+
+/// Apply the same shape to distinct live entities in input order. Validate
+/// the whole request first. All writes in a successful batch share one version.
+pub fn Patch.apply_many(mut p: Patch, mut w: World, ids: [Entity], words: [u64]) -> bool {
+    if ids.len() > w.len() { return false }
+    if p.width == 0 {
+        if words.len() != 0 { return false }
+    } else if words.len() % p.width != 0 || words.len() / p.width != ids.len() {
+        return false
+    }
+    if ids.len() == 0 { return true }
+    let seen = Set.new<u32>()
+    for e in ids {
+        if !valid_edit(w, p, e) || !seen.insert(e.index()) { return false }
+    }
+    let version = if p.fields.is_empty() { w.change } else { next_change(mut w) }
+    for i in 0..ids.len() {
+        let start = i * p.width
+        apply_edit(mut p, mut w, ids[i], words[start..start + p.width], version)
+    }
+    true
+}

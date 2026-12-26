@@ -1,0 +1,204 @@
+namespace becs
+
+test "a patch writes many components with one migration and leaves no intermediate tables" {
+    let w = World.new()
+    let keys = Vec.with_capacity<Component>(130)
+    let values = Vec.with_capacity<u64>(130)
+    for i in 0u64..130 {
+        keys.push(w.register(.Table))
+        values.push(i)
+    }
+    let q = w.query(Filter.new().with(keys[0]).with(keys[129]))
+    let .Some(add) = w.patch(keys, []) else {
+        assert false
+        return
+    }
+    let .Some(remove) = w.patch([], keys) else {
+        assert false
+        return
+    }
+    let e = spawn_one(mut w)
+    assert w.stats().tables == 1 && add.width() == values.len()
+    assert add.apply(mut w, e, values)
+    assert w.stats().tables == 2 && w.matches(q, e)
+    assert w.version() == 1
+    for i in 0..keys.len() {
+        assert w.get(e, keys[i]) == .Some(i)
+        assert w.change_of(e, keys[i]) == .Some(Change { added: 1, written: 1 })
+    }
+    assert remove.apply(mut w, e, []) && !w.matches(q, e)
+    assert w.version() == 1 && w.stats().tables == 2
+    assert !remove.apply(mut w, e, [])
+    w.compact()
+    assert add.apply(mut w, e, values)
+    assert w.get(e, keys[129]) == .Some(129)
+    add.clear_cache()
+    assert add.apply(mut w, e, values)
+    assert w.stats().tables == 2 && w.version() == 3
+    check_rows(w)
+}
+
+test "a rejected patch cannot change any data, history, cursor or signature" {
+    let w = World.new()
+    let old = w.register(.Table)
+    let next = w.register(.Table)
+    let tag = w.register_words(.Sparse, 0)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    assert w.set(a, old, 7) && w.set(b, old, 8)
+    assert w.add(a, tag)
+    assert w.despawn(c)
+    let fresh = spawn_one(mut w)
+    assert w.set(fresh, old, 9) && w.add(fresh, tag)
+    let .Some(removals) = w.track_removals(8) else {
+        assert false
+        return
+    }
+    assert w.patch([old, old], []).is_none()
+    assert w.patch([old], [old]).is_none()
+    assert w.patch([], [tag, tag]).is_none()
+    let .Some(patch) = w.patch([next], [tag, old]) else {
+        assert false
+        return
+    }
+    let baseline = w.checkpoint(3, CheckpointLimits {})?
+    assert !patch.apply_many(mut w, [a, b], [11, 12])
+    assert !patch.apply_many(mut w, [a, c], [11, 12])
+    assert !patch.apply_many(mut w, [a, a], [11, 12])
+    assert !patch.apply_many(mut w, [a, fresh], [11])
+    assert !patch.apply(mut w, c, [12])
+    assert !patch.apply(mut w, a, [12, 14])
+    assert patch.apply_many(mut w, [], [])
+    assert baseline == w.checkpoint(3, CheckpointLimits {})?
+    assert read_events(w, removals).is_empty()
+    assert patch.apply_many(mut w, [fresh, a], [21, 22])
+    let events = read_events(w, removals)
+    assert events.len() == 4
+    assert events[0] == .Component { entity: fresh, key: tag }
+    assert events[1] == .Component { entity: fresh, key: old }
+    assert events[2] == .Component { entity: a, key: tag }
+    assert events[3] == .Component { entity: a, key: old }
+    assert w.get(fresh, next) == .Some(21) && w.get(a, next) == .Some(22)
+    assert w.get(b, old) == .Some(8)
+    check_rows(w)
+}
+
+test "batched patches mix widths, sparse data and several source layouts" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let keep = w.register(.Table)
+    let added = w.register_words(.Table, 2)
+    let old = w.register_words(.Table, 0)
+    let tag = w.register_words(.Table, 0)
+    let sparse = w.register(.Sparse)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    for e in [a, b, c] {
+        assert w.add(e, old) && w.set(e, keep, 7)
+    }
+    assert w.set(b, x, 9) && w.set(c, sparse, 11)
+    let changed = w.query(Filter.new().with(keep))
+    assert w.update(changed, keep, 2) { _, mut words => for v in mut words { v += 2 } } == 3
+    let stamp = w.change_of(a, keep)
+    let before = w.version()
+    let .Some(patch) = w.patch([added, sparse, tag, x], [old]) else {
+        assert false
+        return
+    }
+    assert patch.width() == 4
+    let values: [u64; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    assert patch.apply_many(mut w, [a, b, c], values)
+    assert w.version() == before + 1
+    let joined = w.query(Filter.new().added(x, before).changed(sparse, before))
+    assert w.count(joined) == 2 && !w.matches(joined, b)
+    for e in [a, b, c] {
+        assert w.get(e, keep) == .Some(9) && w.has(e, tag) && !w.has(e, old)
+        let .Some(last) = w.change_of(e, keep) else {
+            assert false
+            return
+        }
+        assert last.written == before
+    }
+    assert w.change_of(a, keep) == stamp && w.get(c, sparse) == .Some(11)
+    assert w.get(a, x) == .Some(4) && w.get(b, x) == .Some(8)
+    let .Some(data) = w.get_words(c, added) else {
+        assert false
+        return
+    }
+    assert data[0] == 9 && data[1] == 10
+    check_rows(w)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn repeat_patch(mut w: World, mut p: Patch, e: Entity) -> bool {
+    p.apply(mut w, e, [3, 17])
+}
+
+test "a warmed replacement patch allocates nothing and survives timeline divergence" {
+    let w = World.new()
+    let a = w.register(.Table)
+    let b = w.register(.Sparse)
+    let c = w.register(.Table)
+    let e = spawn_one(mut w)
+    let alternate = w.snapshot().into_world()
+    let .Some(patch) = w.patch([b, a], []) else {
+        assert false
+        return
+    }
+    assert patch.apply(mut w, e, [1, 2])
+    assert patch.apply(mut w, e, [2, 3])
+    assert repeat_patch(mut w, mut patch, e)
+    assert w.get(e, a) == .Some(17) && w.get(e, b) == .Some(3)
+    // The same numeric table in the other timeline now holds a different key.
+    assert alternate.set(e, c, 5)
+    assert patch.apply(mut alternate, e, [9, 10])
+    assert alternate.get(e, a) == .Some(10) && alternate.get(e, c) == .Some(5)
+    assert patch.apply(mut w, e, [4, 3])
+    assert w.get(e, a) == .Some(3) && !w.has(e, c)
+    check_rows(w)
+    check_rows(alternate)
+}
+
+test "patches retain prefab status and can carry only tags or sparse records" {
+    let w = World.new()
+    let x = w.register_words(.Table, 0)
+    let y = w.register_words(.Sparse, 0)
+    let .Some(p) = w.patch([x, y], []) else {
+        assert false
+        return
+    }
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    let ordinary = spawn_one(mut w)
+    assert p.apply_many(mut w, [ordinary, template], [])
+    assert w.is_prefab(template) && w.has(template, y)
+    let .Some(instance) = w.instantiate(template) else {
+        assert false
+        return
+    }
+    assert w.has(instance, x) && w.has(instance, y)
+    let q = w.query(Filter.new().with(x).with(y))
+    assert w.count(q) == 2
+    check_rows(w)
+}
+
+test "a sparse-only patch has no table transfer and leaves dense order untouched" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    let flag = w.register_words(.Sparse, 0)
+    let e = spawn_one(mut w)
+    assert w.set(e, x, 11) && w.add(e, flag)
+    let .Some(patch) = w.patch([y], [flag]) else {
+        assert false
+        return
+    }
+    let tables = w.stats().tables
+    assert patch.apply(mut w, e, [3])
+    assert w.get(e, y) == .Some(3) && !w.has(e, flag) && w.get(e, x) == .Some(11)
+    assert patch.routes.len() == 0 && w.stats().tables == tables
+}
