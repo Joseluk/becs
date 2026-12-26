@@ -56,6 +56,37 @@ pub fn illegal(w: becs.World, query: becs.Query, key: becs.Component) {
     ()
 }
 """,
+    "second_output_escape": """
+pub fn illegal(mut w: becs.World, q: becs.Query, x: becs.Component, y: becs.Component) -> u64 {
+    let saved: Option<[u64]> = .None
+    w.update_two(q, x, y, 4) { _, mut _, mut right => saved = .Some(right[..]) }
+    let .Some(words) = saved else { return 0 }
+    words[0]
+}
+""",
+    "typed_edit_while_writing": """
+@derive(Copy, becs.Record)
+pub struct Point { x: u64 }
+pub fn illegal(mut w: becs.World, q: becs.Query, a: becs.RecordKey<Point>, b: becs.RecordKey<Point>) {
+    a.update_with(mut w, q, b, 4) { batch, row, mut x, mut y =>
+        x.x = y.x
+        let _ = w.despawn(batch.entities()[row])
+    }
+    ()
+}
+""",
+    "non_owning_record": """
+@derive(becs.Record)
+pub struct Borrowed { field: view u64 }
+""",
+    "single_record_escape": """
+pub fn illegal(mut w: becs.World, e: becs.Entity, key: becs.Component) -> u64 {
+    let saved: Option<[u64]> = .None
+    w.edit(e, key) { mut data => saved = .Some(data[..]) }
+    let .Some(words) = saved else { return 0 }
+    words[0]
+}
+""",
 }
 
 EXPECTED = {
@@ -66,6 +97,10 @@ EXPECTED = {
     "edit_while_writing": "call_aliases",
     "batch_escape": "view_escapes",
     "readonly_mutation": "cannot_mutate_immutable_borrow",
+    "second_output_escape": "view_escapes",
+    "typed_edit_while_writing": "live_view",
+    "non_owning_record": "Record fields must own their values",
+    "single_record_escape": "view_escapes",
 }
 
 
