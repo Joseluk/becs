@@ -47,3 +47,43 @@ test "restoring a checkpoint preserves generations, order, plans and sparse and 
     check_rows(w)
     check_rows(pristine)
 }
+
+test "snapshot branches independently reuse query slots, edges and table caches" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Table)
+    let relation = w.relation(.Many)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    assert w.set(a, x, 1) && w.set(b, x, 2)
+    let removed = w.query(Filter.new().with(y))
+    let active = w.query(Filter.new().changed(x, 0).pair(relation, c))
+    assert w.link(a, relation, c) && w.link(b, relation, c)
+    assert w.unlink(b, relation, c)
+    assert w.release_query(removed)
+    let snapshot = w.snapshot()
+    let left = snapshot.restore()
+    let right = snapshot.into_world()
+    let lq = left.query(Filter.new().with(y))
+    let rq = right.query(Filter.new().with(y))
+    assert !left.release_query(removed) && !right.release_query(removed)
+    assert left.count(active) == 1 && right.count(active) == 1
+    let cursor = left.version()
+    assert left.since(active, cursor)
+    assert left.count(active) == 0 && right.count(active) == 1
+    assert left.link(b, relation, c) && right.link(c, relation, b)
+    assert left.set(b, y, 4) && left.set(b, x, 5)
+    assert right.set(c, y, 6)
+    assert left.count(lq) == 1 && left.ordered(lq)[0] == b
+    assert right.count(rq) == 1 && right.ordered(rq)[0] == c
+    assert left.ordered(active)[0] == b && right.ordered(active)[0] == a
+    assert right.release_query(active)
+    assert left.count(active) == 1 && right.count(active) == 0
+    assert left.has_pair(b, relation, c) && !right.has_pair(b, relation, c)
+    assert right.has_pair(c, relation, b) && !left.has_pair(c, relation, b)
+    assert w.count(active) == 1 && w.pair_count() == 1
+    assert !w.has(b, y) && !w.has(c, y)
+    check_rows(left)
+    check_rows(right)
+}
