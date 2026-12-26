@@ -11,7 +11,7 @@ pub fn World.prefab(mut w: World) -> Option<Entity> {
     if w.remaining() == 0 { return .None }
     let table = transition(mut w, 0, prefab_tag())
     let .Some(e) = allocate(mut w, table) else { return .None }
-    let version = next_change(mut w)
+    let version = w.change
     let empty: [u64; 0] = []
     append_words(mut w.tables[table].columns[0], empty, Change { added: version, written: version })
     .Some(e)
@@ -31,6 +31,7 @@ pub fn World.instantiate(mut w: World, template: Entity) -> Option<Entity> {
     let row = slot.row.to_u64()
     let dest = transition(mut w, slot.table, prefab_tag())
     let .Some(e) = allocate(mut w, dest) else { return .None }
+    if w.tables[dest].columns.is_empty() && slot.sparse == 0 { return .Some(e) }
     let version = next_change(mut w)
     let stamp = Change { added: version, written: version }
     // Omitting the last key leaves identical column indices in both tables.

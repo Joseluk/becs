@@ -10,22 +10,27 @@ priv struct Neighbors {
     next: u64
 }
 
+priv struct Page {
+    entries: Vec<u32>
+    used: u64
+}
+
 priv struct Sparse {
-    pages: Vec<Vec<u32>>
+    pages: Map<u64, Page>
+    spare: Vec<u32>
     entities: Vec<Entity>
     column: Column
     links: Vec<Neighbors>
 }
 
 priv fn new_sparse(c: Component) -> Sparse {
-    Sparse { pages: [], entities: [], column: new_column(c), links: [] }
+    Sparse { pages: Map.new(), spare: [], entities: [], column: new_column(c), links: [] }
 }
 
 priv fn sparse_row(pool: Sparse, e: Entity) -> Option<u64> {
     let index = e.slot.to_u64() - 1
-    let page = index / PAGE_SIZE
-    if page >= pool.pages.len() || pool.pages[page].is_empty() { return .None }
-    let entry = pool.pages[page][index % PAGE_SIZE]
+    let .Some(page) = pool.pages.get_view(index / PAGE_SIZE) else { return .None }
+    let entry = page.entries[index % PAGE_SIZE]
     if entry == 0 { return .None }
     let row = entry.to_u64() - 1
     if pool.entities[row] == e { .Some(row) } else { .None }
@@ -33,15 +38,31 @@ priv fn sparse_row(pool: Sparse, e: Entity) -> Option<u64> {
 
 priv fn set_entry(mut pool: Sparse, e: Entity, entry: u32) {
     let index = e.slot.to_u64() - 1
-    let page = index / PAGE_SIZE
-    if page >= pool.pages.len() {
-        pool.pages.reserve(page + 1 - pool.pages.len())
-        while pool.pages.len() <= page { pool.pages.push([]) }
+    let number = index / PAGE_SIZE
+    let offset = index % PAGE_SIZE
+    // Keep only populated pages in the directory. One empty page can be
+    // reused by the next insertion, including repeated one-member churn.
+    if pool.pages.index_of_opt(number) is .Some(i) {
+        let empty = false
+        pool.pages.with_value_mut(i) { mut page =>
+            let old = page.entries[offset]
+            if old == 0 && entry != 0 { page.used += 1 }
+            if old != 0 && entry == 0 { page.used -= 1 }
+            page.entries[offset] = entry
+            empty = page.used == 0
+        }
+        if empty {
+            if pool.pages.remove(number) is .Some(page) { pool.spare = move page.entries }
+        }
+    } else if entry != 0 {
+        let entries = if pool.spare.is_empty() {
+            Vec.filled(PAGE_SIZE, 0u32)
+        } else {
+            std.mem.replace(mut pool.spare, [])
+        }
+        entries[offset] = entry
+        pool.pages.insert(number, Page { entries: move entries, used: 1 })
     }
-    if pool.pages[page].is_empty() {
-        pool.pages[page] = Vec.filled(PAGE_SIZE, 0u32)
-    }
-    pool.pages[page][index % PAGE_SIZE] = entry
 }
 
 // Doubly link memberships by pool number. Removing an entity visits only

@@ -19,7 +19,8 @@ let report = world.flush(mut commands)
 ```
 
 The buffer records `spawn`, `instantiate`, `despawn`, `set`, `set_words`, `add`,
-`remove`, `link` and `unlink`. `set_words` copies the record at enqueue time.
+`remove`, `link` and `unlink`. `set_words` copies a correctly sized record at
+enqueue time. A width mismatch records a rejection without copying the payload.
 Flush validates every operation in FIFO order against the current world, then
 empties the buffer for reuse. A failed operation leaves previous effects in place
 and does not stop following operations. Read `report.applied` for the success

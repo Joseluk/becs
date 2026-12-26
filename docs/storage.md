@@ -80,14 +80,15 @@ for stationary entities and another for moving ones.
 * **Sparse** leaves table membership unchanged. A paged index maps slot numbers
   to packed records. Each record also holds the complete entity. The design follows
   the [sparse sets in EnTT](https://github.com/skypjack/entt/wiki/Entity-Component-System).
-  Only index pages with members need a value array. Doubly linked memberships let
+  The page directory holds only occupied pages. Doubly linked memberships let
   despawn visit just the entity's pools. Sparse membership is a per-row test in a
   table query.
 
 Choose tables for repeated scans and sparse storage for independent flags or rare
 values. Every distinct table signature encountered is retained for reuse. Many
 independent flags can create exponentially many combinations, even if few entities
-are alive at once. Sparse pools also retain their allocated pages and capacity.
+are alive at once. Each sparse pool retains its packed capacity and at most
+one empty index page for reuse.
 Removing a row moves the last row into its place. Keep handles across edits and
 borrow slices only for the current operation.
 

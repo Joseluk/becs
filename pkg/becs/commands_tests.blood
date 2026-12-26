@@ -1,5 +1,20 @@
 namespace becs
 
+test "a wrong-width command keeps its index without copying the input" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let e = spawn_one(mut w)
+    let values = Vec.filled(65536, 1u64)
+    let edits = Commands.new()
+    edits.set(e, x, 3)
+    edits.set_words(e, x, values)
+    edits.set(e, x, 4)
+    assert edits.len() == 3 && edits.edits[1] is .Rejected
+    let report = w.flush(mut edits)
+    assert report.applied == 2 && report.rejected.len() == 1 && report.rejected[0] == 1
+    assert w.get(e, x) == .Some(4)
+}
+
 test "command order rejects a stale write after reuse without aborting later work" {
     let w = World.with_limit(2)
     let x = w.register(.Table)

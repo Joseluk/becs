@@ -1,6 +1,7 @@
 namespace becs
 
 priv enum Command {
+    Rejected
     Spawn
     Instantiate(Entity)
     Despawn(Entity)
@@ -32,6 +33,12 @@ pub fn Commands.set(mut c: Commands, e: Entity, key: Component, value: u64) {
 
 /// Copy a borrowed record now so it can safely outlive the batch.
 pub fn Commands.set_words(mut c: Commands, e: Entity, key: Component, values: [u64]) {
+    // Width is immutable. Keep the failed command's index without owning a
+    // potentially large slice that no flush could accept.
+    if values.len() != key.width() {
+        c.edits.push(.Rejected)
+        return
+    }
     c.edits.push(.Words { entity: e, key, values: values.to_vec() })
 }
 
@@ -70,6 +77,7 @@ pub fn World.flush(mut w: World, mut commands: Commands) -> Report {
     let report = Report { applied: 0, rejected: [], spawned: [] }
     for i in 0..commands.edits.len() {
         let ok = match commands.edits[i] {
+            .Rejected => false,
             .Spawn => record_spawn(mut report.spawned, w.spawn()),
             .Instantiate(template) => record_spawn(mut report.spawned, w.instantiate(template)),
             .Despawn(e) => w.despawn(e),

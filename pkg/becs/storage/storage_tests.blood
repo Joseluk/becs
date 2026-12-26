@@ -1,5 +1,25 @@
 namespace becs
 
+test "a sparse page at the last possible slot needs one descriptor and can be reused" {
+    let w = World.new()
+    let c = w.register(.Sparse)
+    let pool = new_sparse(c)
+    let high = Entity { slot: std.u32.MAX, version: 1 }
+    let low = Entity { slot: 1, version: 1 }
+    pool.entities.push(high)
+    set_entry(mut pool, high, 1)
+    assert pool.pages.len() == 1 && sparse_row(pool, high) == .Some(0)
+    assert sparse_row(pool, low).is_none()
+    set_entry(mut pool, high, 0)
+    assert pool.pages.len() == 0 && pool.spare.len() == PAGE_SIZE
+    pool.entities[0] = low
+    set_entry(mut pool, low, 1)
+    assert pool.pages.len() == 1 && pool.spare.is_empty()
+    assert sparse_row(pool, low) == .Some(0) && sparse_row(pool, high).is_none()
+    let same_page = Entity { slot: 255, version: 1 }
+    assert sparse_row(pool, same_page).is_none()
+}
+
 test "add, replace, migrate, remove and despawn preserve all other rows" {
     let w = World.new()
     let x = w.register(.Table)

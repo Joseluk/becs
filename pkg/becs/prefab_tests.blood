@@ -51,6 +51,7 @@ test "prefabs are excluded by default and produce independent component copies" 
 
 test "empty templates, slot limits and recycling preserve query membership" {
     let w = World.with_limit(2)
+    let cursor = w.version()
     let .Some(template) = w.prefab() else {
         assert false
         return
@@ -60,6 +61,7 @@ test "empty templates, slot limits and recycling preserve query membership" {
         return
     }
     assert w.instantiate(e).is_none()
+    assert w.version() == cursor
     assert w.prefab().is_none() && w.instantiate(template).is_none()
     let q = w.query(Filter.new())
     assert w.count(q) == 1
