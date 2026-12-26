@@ -84,10 +84,15 @@ priv fn column_words(col: Column, row: u64) -> [u64] {
     col.data.view_of()[start..start + width]
 }
 
+@inline
 priv fn erase_words(mut col: Column, row: u64, last: u64) {
     let width = col.key.width()
     if row != last {
-        col.data.copy_within(row * width, last * width, width)
+        if width == 1 {
+            col.data[row] = col.data[last]
+        } else if width != 0 {
+            col.data.copy_within(row * width, last * width, width)
+        }
     }
     col.data.truncate(last * width)
     erase_stamp(mut col, row, last)
