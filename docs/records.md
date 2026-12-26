@@ -75,8 +75,9 @@ when the callback returns.
   tags. An empty slice alone cannot count them, but `get` and `batch.record`
   distinguish presence from absence.
 
-Each `RecordKey<T>` owns a reusable buffer of one record for `set`. Registration
-or binding reserves it once. Pass the key by read borrow for queries and by
+Each `RecordKey<T>` allocates a reusable one-record buffer on its first
+valid `set`. Registration, read-only binding and batch updates do not need
+that buffer. Pass the key by read borrow for queries and by
 `mut` when a helper needs to call `set`. Structural edits may grow world storage.
 The [budget tests](../pkg/becs/record/batch_tests.blood) exercise cached
 updates and optional reads with `@budget(max_heap_allocs: 0)`.

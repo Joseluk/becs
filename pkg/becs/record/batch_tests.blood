@@ -175,3 +175,31 @@ test "manual record codecs reuse their buffer at the maximum component width" {
         edit_wide(mut w, q, mut k, e)
     }
 }
+
+@budget(max_heap_allocs: 0)
+priv fn inspect_wide(w: World, count: u64) {
+    for i in 0..count {
+        let .Some(k) = w.record_at<Endpoints>(i) else {
+            assert false
+            return
+        }
+        assert k.scratch.cap() == 0
+    }
+}
+
+test "read-only rebinding of maximum-width records never reserves payload storage" {
+    let w = World.new()
+    for _ in 0..4096 { w.register_words(.Table, std.u16.MAX) }
+    let limits = CheckpointLimits { max_words: 0 }
+    let bytes = w.checkpoint(9, limits)?
+    let loaded = World.from_checkpoint(bytes, 9, limits)?
+    inspect_wide(loaded, 4096)
+    let .Some(key) = loaded.record_at<Endpoints>(1) else {
+        assert false
+        return
+    }
+    let e = spawn_one(mut loaded)
+    assert loaded.despawn(e)
+    assert !key.set(mut loaded, e, Endpoints { first: 1, last: 2 })
+    assert key.scratch.cap() == 0
+}

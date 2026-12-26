@@ -13,15 +13,15 @@ pub trait Record {
     fn decode(words: [u64]) -> Option<Self> from {}
 }
 
-/// The key owns one reusable encoding buffer for set, even for wide records.
-/// Getting a value or traversing a batch only needs a read borrow of the key.
+/// The first set creates a reusable encoding buffer. Read-only bindings
+/// and batch traversal do not allocate scratch space for wide records.
 pub struct RecordKey<T> {
     priv key: Component
     priv scratch: Vec<u64>
 }
 
 priv fn record_key<T>(key: Component) -> RecordKey<T> {
-    RecordKey { key, scratch: Vec.filled(key.width(), 0) }
+    RecordKey { key, scratch: [] }
 }
 
 /// Register a distinct component. A zero-word record is a tag.
@@ -45,6 +45,9 @@ pub fn RecordKey.component<T>(k: RecordKey<T>) -> Component { k.key }
 
 pub fn RecordKey.set<T: Record>(mut k: RecordKey<T>, mut w: World, e: Entity, value: T) -> bool {
     if !w.alive(e) || !known(w, k.key) { return false }
+    if k.scratch.is_empty() && k.key.words != 0 {
+        k.scratch = Vec.filled(k.key.width(), 0)
+    }
     if !Record.encode(value, mut k.scratch.view_of_mut()) { return false }
     w.set_words(e, k.key, k.scratch.view_of())
 }
