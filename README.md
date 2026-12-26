@@ -13,67 +13,89 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square"></a>
 </p>
 
-## What it will be
+## A headless world
 
-A game world is thousands of things that have some parts in common: a place, a speed, a health bar. An entity
-component system keeps each kind of part together in memory, and runs the rules of the game over whole lists of them.
+becs stores entities, components and relationships in [Blood](https://github.com/anomalyco/blood).
+Use the same simulation code in a test, a server or a client. The core has no
+window, clock, operating system or graphics dependency.
 
-becs is a native implementation in [Blood](https://github.com/anomalyco/blood). It follows [Flecs](https://github.com/SanderMertens/flecs),
-and takes ideas from two others:
+```blood
+namespace demo
 
-| From | What |
-|---|---|
-| [Flecs](https://github.com/SanderMertens/flecs) | archetypes, relations between entities, cached queries and prefabs |
-| [Bevy](https://github.com/bevyengine/bevy/tree/main/crates/bevy_ecs) | systems that say what they read and write, and run at the same time when they can |
-| [EnTT](https://github.com/skypjack/entt) | sparse sets, for components that come and go often |
+test "move by one step" {
+    let world = becs.World.new()
+    let x = world.register(.Table)
+    let speed = world.register(.Table)
+    let movers = world.query(becs.Filter.new().with(x).with(speed))
+    let .Some(e) = world.spawn() else {
+        assert false
+        return
+    }
+    assert world.set(e, x, 12)
+    assert world.set(e, speed, 3)
+
+    let n = world.update(movers, x, 256) { batch, mut positions =>
+        if batch.column(speed) is .Some(velocities) {
+            for i in 0..positions.len() { positions[i] += velocities[i] }
+        }
+    }
+    assert n == 1 && world.get(e, x) == .Some(15)
+    assert world.despawn(e) && !world.alive(e)
+}
+```
+
+Add `Dep { name: "becs" }` to a package in the same workspace as `pkg/becs`.
+Start with the [public identity contract](docs/identity.md) and its
+[consumer example](examples/lifecycle). A handle carries an index and generation.
+Retain both parts and check the owning world before acting on an external reference.
+
+## Run it
+
+Use Blood 0.0.23 and Clang 16 or newer. See the [build notes](CONTRIBUTING.md#build-and-test).
+
+```sh
+blood check
+blood lint
+blood test --release
+blood run movement.main --release -- 100000 120
+```
+
+The [movement example](examples/movement/README.md) runs 120 fixed steps on
+100,000 entities, 75,000 of them moving. The first six output fields describe
+the scene and its final state. The last two measure setup and stepping on your
+machine. The [comparison runner](benchmarks/reference/README.md) checks
+Flecs, EnTT, Bevy and becs against an independent model. See the [raw samples and results](benchmarks/results/README.md).
 
 ## Status
 
-The [identity and lifecycle contract](docs/identity.md) is available to consumers.
-The [example](examples/lifecycle) uses only public operations.
+The library is in development. Its API can change before a release.
 
-It follows [Flecs](https://github.com/SanderMertens/flecs) at v4.2.0, [`6566d4b`](https://github.com/SanderMertens/flecs/commit/6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402).
+| Milestone | What works | Evidence |
+|---|---|---|
+| [Identity](docs/identity.md) | Bounded allocation, recycling, stale reference rejection and slot retirement | [Lifecycle tests](pkg/becs/entity_tests.blood) |
+| [Storage](docs/storage.md) | Archetypes, prepared spawns, typed keys, multi-word records, tags and paged sparse sets | [Seeded model](pkg/becs/storage/model_tests.blood) |
+| [Queries](docs/queries.md) | Cached tables, borrowed batches, exclusions, added and changed filters, ordered enumeration | [Query tests](pkg/becs/query/query_tests.blood) |
+| [Systems](docs/schedule.md) | Read and write declarations, barriers, serial and pooled execution | [Pooled consumer](examples/lifecycle/stage_tests.blood) |
+| [Relations](docs/relations.md) | Multiple targets, exclusive links, acyclic parents, reverse lookup and explicit subtree removal | [Graph tests](pkg/becs/relation/relation_tests.blood) |
+| [Prefabs](docs/prefabs.md) | Independent copies of dense and sparse values, excluded from queries by default | [Prefab tests](pkg/becs/prefab_tests.blood) |
+| [Replay](docs/replay.md) | FIFO edits, generation checks at flush, in-memory snapshots and restoration | [Movement replay](examples/movement/replay_tests.blood) |
 
-The plan, in this order:
-
-- [x] **Entities:** [generational ids, recycling and stale reference rejection](docs/identity.md).
-- [x] **Storage:** [archetype tables, typed keys, fixed-width records, tags and sparse sets](docs/storage.md).
-- [x] **Queries:** [cached tables, borrowed batches, added and changed filters](docs/queries.md).
-- [x] **Systems:** [read and write planning, explicit predecessors and serial execution](docs/schedule.md).
-- [ ] **Parallel execution:** run disjoint work with a host scheduler and verify results against the serial path.
-- [ ] **Relations:** parents, owners and any other pair, and prefabs.
-- [ ] **Replays:** the same order on every run for who asks for it, snapshots, and going back to one.
-- [x] **No window needed:** a [fixed-step movement example](examples/movement/README.md) with an independent model.
-
-## How we will know that it is right
-
-Check shared behavior against Flecs, document deliberate differences, and compare the same scenes
-with Flecs, EnTT and Bevy. Verify the results before comparing timings.
-See the [checked comparison runner](benchmarks/reference/README.md).
+See the [design notes](docs/design.md) for choices inspired by
+[Flecs](https://github.com/SanderMertens/flecs), [EnTT](https://github.com/skypjack/entt)
+and [Bevy ECS](https://github.com/bevyengine/bevy/tree/main/crates/bevy_ecs).
+The [roadmap](docs/roadmap.md) gives the next checks and current limits.
 
 ## The family
 
-Libraries for games in Blood. bworld is built on becs, and each of the others is of use on its own:
-
-| Library | For | State |
-|---|---|---|
-| [bgpu](https://github.com/Joseluk/bgpu) | graphics | works |
-| [bbox3d](https://github.com/Joseluk/bbox3d) | physics | works |
-| **becs** | entities and systems | in development |
-| [bnav](https://github.com/Joseluk/bnav) | navigation | in planning |
-| [bozz](https://github.com/Joseluk/bozz) | animation | in planning |
-| [bmeshopt](https://github.com/Joseluk/bmeshopt) | meshes | in planning |
-| [bworld](https://github.com/Joseluk/bworld) | large multiplayer worlds | in planning |
-| [bnet](https://github.com/Joseluk/bnet) | networking | in planning |
-| [baudio](https://github.com/Joseluk/baudio) | audio | in planning |
-| [bui](https://github.com/Joseluk/bui) | interfaces | in planning |
-| [bfx](https://github.com/Joseluk/bfx) | effects | in planning |
+becs stands on its own. [bworld](https://github.com/Joseluk/bworld) can use
+its identity and lifecycle contract without knowing the storage layout.
+[bbox3d](https://github.com/Joseluk/bbox3d) handles physics separately.
 
 ## Contributing
 
-Ideas and corrections to the plan are welcome in the issues. See [CONTRIBUTING.md](CONTRIBUTING.md), and please report
-security problems [privately](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems
+[privately](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE). See the [third-party notices](THIRD-PARTY-NOTICES.md) for Flecs.
+[MIT](LICENSE). See the [third-party notices](THIRD-PARTY-NOTICES.md).

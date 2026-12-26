@@ -75,7 +75,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=root / "target") as tmp:
         project = Path(tmp)
         (project / "workspace.blood").write_text(
-            'Workspace { members: ["becs", "consumer"] }\n', encoding="utf-8"
+            'Workspace { members: ["becs", "consumer", "demo"] }\n', encoding="utf-8"
         )
         shutil.copytree(root / "pkg" / "becs", project / "becs")
         consumer = project / "consumer"
@@ -84,6 +84,17 @@ def main():
             'Package { name: "consumer", src: ".", caps: [], deps: [Dep { name: "becs" }] }\n',
             encoding="utf-8",
         )
+        demo = project / "demo"
+        demo.mkdir()
+        (demo / "package.blood").write_text(
+            'Package { name: "demo", src: ".", caps: [], deps: [Dep { name: "becs" }] }\n',
+            encoding="utf-8",
+        )
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        example = readme.partition("```blood\n")[2].partition("```")[0]
+        if not example.startswith("namespace demo\n"):
+            raise SystemExit("Expected a complete Blood demo in the README.")
+        (demo / "demo_tests.blood").write_text(example, encoding="utf-8")
         for name, body in SAMPLES.items():
             (consumer / "lib.blood").write_text("namespace consumer\n" + body, encoding="utf-8")
             check = subprocess.run(
@@ -93,6 +104,10 @@ def main():
             if name == "valid":
                 if check.returncode:
                     raise SystemExit(f"Consumer control case failed.\n{check.stdout}")
+                subprocess.run(
+                    ["blood", "test", "--release", "-k", "move by one step"],
+                    cwd=project, check=True,
+                )
             elif check.returncode != 1 or EXPECTED[name] not in check.stdout:
                 raise SystemExit(f"Expected {EXPECTED[name]} for {name}.\n{check.stdout}")
             print(f"{name} passed")

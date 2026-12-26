@@ -16,7 +16,7 @@ On Linux, Blood links with Clang 16 or later: `sudo apt install clang lld` on De
 Clang and the Visual Studio Build Tools, as [its guide](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it) says.
 
 Run `python tools/check_api.py` with Blood 0.0.23 to test the public package
-boundary. It compiles a valid consumer and checks the diagnostics for private
+boundary. It runs the README example, compiles a valid consumer and checks the diagnostics for private
 identity fields, invalidated records, conflicting edits and escaping batch views.
 The [comparison instructions](benchmarks/reference/README.md) cover the scalar
 models and optional external clients.
