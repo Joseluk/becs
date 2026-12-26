@@ -60,7 +60,7 @@ pub fn World.stats(w: World) -> WorldStats {
         for col in t.columns { count_column(mut report.dense, col) }
     }
     for p in w.pools {
-        report.index_pages += p.pages.len()
+        report.index_pages += p.page_count
         if !p.spare.is_empty() { report.spare_pages += 1 }
         report.sparse.rows += p.entities.len()
         report.sparse.row_capacity += p.entities.cap()

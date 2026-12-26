@@ -164,7 +164,7 @@ priv fn read_checkpoint_sparse(
             let e = checkpoint_entity(w, read32(mut r)?)?
             let index = e.index().to_u64() - 1
             if sparse_row(w.pools[p], e).is_some() { fail .Malformed }
-            if !w.pools[p].pages.contains(index / PAGE_SIZE) { charge_pages(mut budget, 1)? }
+            if !has_page(w.pools[p], index / PAGE_SIZE) { charge_pages(mut budget, 1)? }
             read_checkpoint_record(mut w.pools[p].column, mut r, version, mut scratch)?
             w.pools[p].entities.push(e)
             w.pools[p].links.push(Neighbors { prev: std.u64.MAX, next: 0 })

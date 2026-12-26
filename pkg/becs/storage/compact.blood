@@ -56,12 +56,13 @@ pub fn World.compact(mut w: World) {
         fit_buffer(mut p.entities)
         fit_buffer(mut p.links)
         fit_column(mut p.column)
-        if p.pages.capacity() > p.pages.len() * 2 {
-            let pages = Map.with_capacity<u64, Page>(p.pages.len())
-            let old = std.mem.replace(mut p.pages, move pages)
-            for pair in move old.into_entries() {
-                let (index, page) = move pair
-                p.pages.insert(index, move page)
+        if p.near.len() > p.page_count * 2 + 2 || p.far.capacity() > p.far.len() * 2 {
+            p.near = []
+            p.far = Map.new()
+            p.page_count = 0
+            for i in 0..p.entities.len() {
+                let e = p.entities[i]
+                set_entry(mut p, e, (i + 1).to_u32())
             }
         }
     }

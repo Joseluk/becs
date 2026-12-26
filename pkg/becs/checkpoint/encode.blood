@@ -14,7 +14,7 @@ priv fn checkpoint_size(
     }
     charge_bytes(mut budget, w.pools.len(), 4)?
     for pool in w.pools {
-        charge_pages(mut budget, pool.pages.len())?
+        charge_pages(mut budget, pool.page_count)?
         charge_rows(mut budget, pool.entities.len(), 1, pool.column.key.width(), true)?
     }
     start - budget.left.max_bytes

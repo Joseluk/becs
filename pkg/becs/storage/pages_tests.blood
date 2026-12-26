@@ -1,0 +1,67 @@
+namespace becs
+
+test "distant sparse pages promote without losing values, order or accounting" {
+    let w = World.new()
+    let x = w.register(.Sparse)
+    let ids = Vec.with_capacity<Entity>(8193)
+    for _ in 0..8193 { ids.push(spawn_one(mut w)) }
+    assert w.set(ids[29 * PAGE_SIZE], x, 29)
+    assert w.pools[0].near.is_empty() && w.pools[0].far.len() == 1
+    for i in 0u64..32 {
+        assert w.set(ids[i * PAGE_SIZE + 1], x, i + 1)
+    }
+    assert w.pools[0].near.len() == 32 && w.pools[0].far.len() == 0
+    assert w.pools[0].page_count == 32
+    assert w.get(ids[29 * PAGE_SIZE], x) == .Some(29)
+    for i in 0u64..32 { assert w.remove(ids[i * PAGE_SIZE + 1], x) }
+    assert w.stats().index_pages == 1
+    let before = w.checkpoint(85, CheckpointLimits { max_sparse_pages: 1 })?
+    w.compact()
+    assert w.pools[0].near.is_empty() && w.pools[0].far.len() == 1
+    assert w.checkpoint(85, CheckpointLimits {})? == before
+    let loaded = World.from_checkpoint(before, 85, CheckpointLimits { max_sparse_pages: 1 })?
+    assert loaded.get(ids[29 * PAGE_SIZE], x) == .Some(29)
+    assert loaded.remove(ids[29 * PAGE_SIZE], x)
+    assert loaded.stats().index_pages == 0
+    check_rows(loaded)
+}
+
+test "sparse near and far holes remain absent after reuse" (seed: u64) {
+    let w = World.new()
+    let x = w.register(.Sparse)
+    let ids = Vec.with_capacity<Entity>(8192)
+    for _ in 0..8192 { ids.push(spawn_one(mut w)) }
+    let values = Vec.filled<Option<u64>>(ids.len(), .None)
+    let state = seed
+    for pass in 0u64..24 {
+        for _ in 0..31 {
+            let i = draw(mut state, 32) * PAGE_SIZE + draw(mut state, 4)
+            let e = ids[i]
+            if values[i].is_some() {
+                if draw(mut state, 2) == 0 {
+                    assert w.remove(e, x)
+                } else {
+                    assert w.despawn(e)
+                    ids[i] = spawn_one(mut w)
+                }
+                values[i] = .None
+            } else {
+                assert w.set(e, x, pass)
+                values[i] = .Some(pass)
+            }
+        }
+        let pages = 0u64
+        for p in 0u64..32 {
+            let any = false
+            for j in 0u64..4 {
+                let i = p * PAGE_SIZE + j
+                assert w.get(ids[i], x) == values[i]
+                if values[i].is_some() { any = true }
+            }
+            if any { pages += 1 }
+        }
+        assert w.stats().index_pages == pages
+        if pass % 8 == 0 { w.compact() }
+    }
+    check_rows(w)
+}

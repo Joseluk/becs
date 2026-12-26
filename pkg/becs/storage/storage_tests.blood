@@ -8,13 +8,14 @@ test "a sparse page at the last possible slot needs one descriptor and can be re
     let low = Entity { slot: 1, version: 1 }
     pool.entities.push(high)
     set_entry(mut pool, high, 1)
-    assert pool.pages.len() == 1 && sparse_row(pool, high) == .Some(0)
+    assert pool.page_count == 1 && sparse_row(pool, high) == .Some(0)
+    assert pool.near.is_empty() && pool.far.len() == 1
     assert sparse_row(pool, low).is_none()
     set_entry(mut pool, high, 0)
-    assert pool.pages.len() == 0 && pool.spare.len() == PAGE_SIZE
+    assert pool.page_count == 0 && pool.spare.len() == PAGE_SIZE
     pool.entities[0] = low
     set_entry(mut pool, low, 1)
-    assert pool.pages.len() == 1 && pool.spare.is_empty()
+    assert pool.page_count == 1 && pool.spare.is_empty()
     assert sparse_row(pool, low) == .Some(0) && sparse_row(pool, high).is_none()
     let same_page = Entity { slot: 255, version: 1 }
     assert sparse_row(pool, same_page).is_none()

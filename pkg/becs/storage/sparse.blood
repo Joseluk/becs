@@ -16,7 +16,11 @@ priv struct Page {
 }
 
 priv struct Sparse {
-    pages: Map<u64, Page>
+    // Use direct page headers where IDs cluster. Isolated pages stay in a
+    // map so a single distant slot never dictates the directory length.
+    near: Vec<Page>
+    far: Map<u64, Page>
+    page_count: u64
     spare: Vec<u32>
     entities: Vec<Entity>
     column: Column
@@ -24,44 +28,105 @@ priv struct Sparse {
 }
 
 priv fn new_sparse(c: Component) -> Sparse {
-    Sparse { pages: Map.new(), spare: [], entities: [], column: new_column(c), links: [] }
+    Sparse {
+        near: [], far: Map.new(), page_count: 0, spare: []
+        entities: [], column: new_column(c), links: []
+    }
 }
 
+priv fn has_page(pool: Sparse, number: u64) -> bool {
+    if number < pool.near.len() { return pool.near[number].used != 0 }
+    pool.far.contains(number)
+}
+
+@inline
+priv fn sparse_entry(pool: Sparse, slot: u32) -> u32 {
+    let index = slot.to_u64() - 1
+    let number = index / PAGE_SIZE
+    if number < pool.near.len() {
+        let p = pool.near[number]
+        if p.used == 0 { return 0 }
+        return p.entries[index % PAGE_SIZE]
+    }
+    let .Some(page) = pool.far.get_view(number) else { return 0 }
+    page.entries[index % PAGE_SIZE]
+}
+
+@inline
 priv fn sparse_row(pool: Sparse, e: Entity) -> Option<u64> {
-    let index = e.slot.to_u64() - 1
-    let .Some(page) = pool.pages.get_view(index / PAGE_SIZE) else { return .None }
-    let entry = page.entries[index % PAGE_SIZE]
+    let entry = sparse_entry(pool, e.slot)
     if entry == 0 { return .None }
     let row = entry.to_u64() - 1
     if pool.entities[row] == e { .Some(row) } else { .None }
+}
+
+priv fn grow_near(mut pool: Sparse, number: u64) {
+    let first = pool.near.len()
+    pool.near.reserve(number + 1 - first)
+    for i in first..=number {
+        if pool.far.len() != 0 {
+            if pool.far.remove(i) is .Some(page) {
+                pool.near.push(move page)
+                continue
+            }
+        }
+        pool.near.push(Page { entries: [], used: 0 })
+    }
+}
+
+priv fn empty_entries(mut pool: Sparse) -> Vec<u32> {
+    if pool.spare.is_empty() { return Vec.filled(PAGE_SIZE, 0u32) }
+    std.mem.replace(mut pool.spare, [])
+}
+
+@inline
+priv fn write_entry(mut p: Page, offset: u64, entry: u32) {
+    let old = p.entries[offset]
+    if old == 0 && entry != 0 { p.used += 1 }
+    if old != 0 && entry == 0 { p.used -= 1 }
+    p.entries[offset] = entry
+}
+
+priv fn set_distant_entry(mut pool: Sparse, number: u64, offset: u64, entry: u32) {
+    if pool.far.index_of_opt(number) is .Some(i) {
+        let empty = false
+        pool.far.with_value_mut(i) { mut page =>
+            write_entry(mut page, offset, entry)
+            empty = page.used == 0
+        }
+        if empty {
+            if pool.far.remove(number) is .Some(page) { pool.spare = move page.entries }
+            pool.page_count -= 1
+        }
+    } else if entry != 0 {
+        let entries = empty_entries(mut pool)
+        entries[offset] = entry
+        pool.far.insert(number, Page { entries: move entries, used: 1 })
+        pool.page_count += 1
+    }
 }
 
 priv fn set_entry(mut pool: Sparse, e: Entity, entry: u32) {
     let index = e.slot.to_u64() - 1
     let number = index / PAGE_SIZE
     let offset = index % PAGE_SIZE
-    // Keep only populated pages in the directory. One empty page can be
-    // reused by the next insertion, including repeated one-member churn.
-    if pool.pages.index_of_opt(number) is .Some(i) {
-        let empty = false
-        pool.pages.with_value_mut(i) { mut page =>
-            let old = page.entries[offset]
-            if old == 0 && entry != 0 { page.used += 1 }
-            if old != 0 && entry == 0 { page.used -= 1 }
-            page.entries[offset] = entry
-            empty = page.used == 0
+    if number >= pool.near.len() {
+        if number >= 2 * pool.page_count + 2 {
+            set_distant_entry(mut pool, number, offset, entry)
+            return
         }
-        if empty {
-            if pool.pages.remove(number) is .Some(page) { pool.spare = move page.entries }
-        }
-    } else if entry != 0 {
-        let entries = if pool.spare.is_empty() {
-            Vec.filled(PAGE_SIZE, 0u32)
-        } else {
-            std.mem.replace(mut pool.spare, [])
-        }
-        entries[offset] = entry
-        pool.pages.insert(number, Page { entries: move entries, used: 1 })
+        grow_near(mut pool, number)
+    }
+    if pool.near[number].used == 0 {
+        if entry == 0 { return }
+        let entries = empty_entries(mut pool)
+        pool.near[number].entries = move entries
+        pool.page_count += 1
+    }
+    write_entry(mut pool.near[number], offset, entry)
+    if pool.near[number].used == 0 {
+        pool.spare = std.mem.replace(mut pool.near[number].entries, [])
+        pool.page_count -= 1
     }
 }
 
