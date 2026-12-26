@@ -1,0 +1,116 @@
+namespace becs
+
+test "queued bulk creation checks capacity at its position in the stream" {
+    let w = World.with_limit(4)
+    let x = w.register(.Table)
+    let y = w.register(.Table)
+    let .Some(xy) = w.layout([x, y]) else {
+        assert false
+        return
+    }
+    let .Some(yx) = w.layout([y, x]) else {
+        assert false
+        return
+    }
+    let e = spawn_one(mut w)
+    let edits = Commands.new()
+    edits.spawn_in(xy, [1, 2])
+    edits.spawn_batch(yx, [4, 3, 6, 5, 8, 7])
+    edits.despawn(e)
+    edits.spawn_batch(yx, [4, 3, 6, 5, 8, 7])
+    edits.spawn_in(xy, [9, 10])
+    edits.set(e, x, 99)
+    assert edits.len() == 6 && edits.layouts.len() == 2 && w.len() == 1
+    let report = w.flush(mut edits)
+    assert report.applied == 3 && report.spawned.len() == 4 && report.rejected.len() == 3
+    assert report.rejected[0] == 1 && report.rejected[1] == 4 && report.rejected[2] == 5
+    assert report.spawned[1].index() == e.index() && report.spawned[1] != e
+    for i in 0..report.spawned.len() {
+        let entity = report.spawned[i]
+        assert w.get(entity, x) == .Some(2 * i + 1)
+        assert w.get(entity, y) == .Some(2 * i + 2)
+    }
+    assert edits.is_empty() && edits.words.is_empty() && edits.layouts.len() == 0
+    check_rows(w)
+}
+
+test "deferred records and layouts own their payloads across query, clone and clear" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register_words(.Table, 2)
+    let tag = w.register_words(.Table, 0)
+    let .Some(simple) = w.layout([x]) else {
+        assert false
+        return
+    }
+    let .Some(pair) = w.layout([y]) else {
+        assert false
+        return
+    }
+    let .Some(empty) = w.layout([tag]) else {
+        assert false
+        return
+    }
+    let .Some(ids) = w.spawn_batch(simple, [1, 2, 3, 4]) else {
+        assert false
+        return
+    }
+    let q = w.query(Filter.new().with(x))
+    let commands = Commands.new()
+    let n = w.each(q, 4) { batch =>
+        if batch.column(x) is .Some(values) {
+            commands.spawn_batch(pair, values)
+            commands.set_words(batch.entities()[0], y, values[1..3])
+            commands.set_words(batch.entities()[1], x, values[0..1])
+        }
+    }
+    assert n == 4
+    commands.spawn_in(empty, [])
+    commands.spawn_batch(empty, [])
+    commands.spawn_in(pair, [1])
+    commands.spawn_batch(pair, [2, 3, 4])
+    assert commands.words.len() == 6 && commands.layouts.len() == 2
+    let copy = commands.clone()
+    commands.clear()
+    assert w.set(ids[0], x, 55)
+    let report = w.flush(mut copy)
+    assert report.applied == 4 && report.spawned.len() == 3 && report.rejected.len() == 3
+    assert w.get(ids[1], x) == .Some(1) && w.has(report.spawned[2], tag)
+    let .Some(values) = w.get_words(ids[0], y) else {
+        assert false
+        return
+    }
+    assert values[0] == 2 && values[1] == 3
+    let .Some(saved) = w.get_words(report.spawned[0], y) else {
+        assert false
+        return
+    }
+    assert saved[0] == 1 && saved[1] == 2
+    let .Some(other) = w.get_words(report.spawned[1], y) else {
+        assert false
+        return
+    }
+    assert other[0] == 3 && other[1] == 4
+    assert w.flush(mut commands).applied == 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn repeat_records(mut commands: Commands, e: Entity, key: Component) {
+    for i in 0u64..128 { commands.set_words(e, key, [i, i * 2, i * 3]) }
+}
+
+test "a repeated stream of wide overwrites reuses one command arena" {
+    let w = World.new()
+    let e = spawn_one(mut w)
+    let key = w.register_words(.Sparse, 3)
+    let commands = Commands.new()
+    for i in 0u64..128 { commands.set_words(e, key, [i, 1, 2]) }
+    assert w.flush(mut commands).applied == 128
+    repeat_records(mut commands, e, key)
+    assert w.flush(mut commands).applied == 128
+    let .Some(data) = w.get_words(e, key) else {
+        assert false
+        return
+    }
+    assert data[0] == 127 && data[1] == 254 && data[2] == 381
+}

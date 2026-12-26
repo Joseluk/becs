@@ -1,12 +1,13 @@
 namespace becs
 
-@derive(Copy)
+@derive(Copy, Eq, Hash)
 priv struct Field {
     key: Component
     offset: u64
 }
 
 /// A reusable dense spawn layout. Supply words in the original key order.
+@derive(Eq, Hash)
 pub struct Layout {
     priv table: u64
     priv fields: Vec<Field>

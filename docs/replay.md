@@ -18,9 +18,14 @@ world.each(expired, 256) { batch =>
 let report = world.flush(mut commands)
 ```
 
-The buffer records `spawn`, `instantiate`, `despawn`, `set`, `set_words`, `add`,
+The buffer records `spawn`, `spawn_in`, `spawn_batch`, `instantiate`, `despawn`, `set`, `set_words`, `add`,
 `remove`, `link` and `unlink`. `set_words` copies a correctly sized record at
-enqueue time. A width mismatch records a rejection without copying the payload.
+enqueue time into a shared word buffer. A width mismatch records a rejection
+without copying the payload. Pass a [prepared layout](storage.md#prepared-spawns)
+and complete records to either prepared spawn. Layouts are retained once per
+distinct shape and field order in the buffer. A batch is one command, with
+capacity checked at its position in the stream. It either appends all its
+handles in order or appends none. See the [deferred spawn tests](../pkg/becs/command_batch_tests.blood).
 Flush validates every operation in FIFO order against the current world, then
 empties the buffer for reuse. A failed operation leaves previous effects in place
 and does not stop following operations. Read `report.applied` for the success

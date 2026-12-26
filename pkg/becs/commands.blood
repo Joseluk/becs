@@ -1,12 +1,14 @@
 namespace becs
 
+@derive(Copy)
 priv enum Command {
     Rejected
     Spawn
+    SpawnRows { layout: u64, start: u64, count: u64, batch: bool }
     Instantiate(Entity)
     Despawn(Entity)
     Set { entity: Entity, key: Component, value: u64 }
-    Words { entity: Entity, key: Component, values: Vec<u64> }
+    Words { entity: Entity, key: Component, start: u64 }
     Add { entity: Entity, tag: Component }
     Remove { entity: Entity, key: Component }
     Link(Pair)
@@ -16,14 +18,55 @@ priv enum Command {
 /// Record edits while a query borrows the world. Nothing runs until flush.
 pub struct Commands {
     priv edits: Vec<Command>
+    priv words: Vec<u64>
+    priv layouts: Map<Layout, ()>
 }
 
-pub fn Commands.new() -> Commands { Commands { edits: [] } }
+pub fn Commands.new() -> Commands { Commands { edits: [], words: [], layouts: Map.new() } }
 pub fn Commands.len(c: Commands) -> u64 { c.edits.len() }
 pub fn Commands.is_empty(c: Commands) -> bool { c.edits.is_empty() }
-pub fn Commands.clear(mut c: Commands) { c.edits.clear() }
+pub fn Commands.clear(mut c: Commands) {
+    c.edits.clear()
+    c.words.clear()
+    c.layouts.clear()
+}
 
 pub fn Commands.spawn(mut c: Commands) { c.edits.push(.Spawn) }
+
+// Keep one flat payload and a distinct entry per layout. Stored offsets
+// survive buffer growth, cloning and the end of the source query borrow.
+priv fn save_words(mut c: Commands, words: [u64]) -> u64 {
+    let start = c.words.len()
+    c.words.reserve(words.len())
+    for word in words { c.words.push(word) }
+    start
+}
+
+priv fn save_spawn(mut c: Commands, layout: Layout, words: [u64], batch: bool) {
+    let index = c.layouts.index_of_opt(layout) ?? c.layouts.len()
+    if index == c.layouts.len() { c.layouts.insert(layout.clone(), ()) }
+    let start = save_words(mut c, words)
+    c.edits.push(.SpawnRows { layout: index, start, count: words.len(), batch })
+}
+
+/// Record one complete spawn. A zero-width layout accepts an empty record.
+pub fn Commands.spawn_in(mut c: Commands, layout: Layout, words: [u64]) {
+    if layout.width() != words.len() {
+        c.edits.push(.Rejected)
+        return
+    }
+    save_spawn(mut c, layout, words, false)
+}
+
+/// Record a whole batch as one operation. Capacity is checked at flush time.
+pub fn Commands.spawn_batch(mut c: Commands, layout: Layout, words: [u64]) {
+    if layout.width() == 0 || words.len() % layout.width() != 0 {
+        c.edits.push(.Rejected)
+        return
+    }
+    save_spawn(mut c, layout, words, true)
+}
+
 pub fn Commands.instantiate(mut c: Commands, template: Entity) { c.edits.push(.Instantiate(template)) }
 pub fn Commands.despawn(mut c: Commands, e: Entity) { c.edits.push(.Despawn(e)) }
 
@@ -39,7 +82,12 @@ pub fn Commands.set_words(mut c: Commands, e: Entity, key: Component, values: [u
         c.edits.push(.Rejected)
         return
     }
-    c.edits.push(.Words { entity: e, key, values: values.to_vec() })
+    if key.width() == 1 {
+        c.set(e, key, values[0])
+        return
+    }
+    let start = save_words(mut c, values)
+    c.edits.push(.Words { entity: e, key, start })
 }
 
 pub fn Commands.add(mut c: Commands, e: Entity, tag: Component) {
@@ -79,10 +127,21 @@ pub fn World.flush(mut w: World, mut commands: Commands) -> Report {
         let ok = match commands.edits[i] {
             .Rejected => false,
             .Spawn => record_spawn(mut report.spawned, w.spawn()),
+            .SpawnRows { layout, start, count, batch } => {
+                let shape = commands.layouts.keys_view()[layout]
+                let words = commands.words.view_of()[start..start + count]
+                if batch {
+                    w.spawn_batch_into(shape, words, mut report.spawned)
+                } else {
+                    record_spawn(mut report.spawned, w.spawn_in(shape, words))
+                }
+            },
             .Instantiate(template) => record_spawn(mut report.spawned, w.instantiate(template)),
             .Despawn(e) => w.despawn(e),
             .Set { entity, key, value } => w.set(entity, key, value),
-            .Words { entity, key, values } => w.set_words(entity, key, values),
+            .Words { entity, key, start } => {
+                w.set_words(entity, key, commands.words.view_of()[start..start + key.width()])
+            },
             .Add { entity, tag } => w.add(entity, tag),
             .Remove { entity, key } => w.remove(entity, key),
             .Link(pair) => w.link(pair.source, pair.relation, pair.target),
