@@ -39,7 +39,7 @@ priv fn checkpoint_entity(w: World, index: u32) -> Entity fails { CheckpointErro
 }
 
 priv fn read_checkpoint_record(
-    mut col: Column, mut r: std.bytes.Reader, version: u64, mut scratch: Vec<u64>
+    mut col: Column, mut r: std.bytes.Reader, version: u64
 ) fails { CheckpointError } {
     let added = read64(mut r)?
     let written = read64(mut r)?
@@ -48,14 +48,21 @@ priv fn read_checkpoint_record(
         // The private marker is created at the current cursor, possibly zero.
         if written != added { fail .Malformed }
     } else if added == 0 { fail .Malformed }
-    scratch.clear()
-    for _ in 0..col.key.width() { scratch.push(read64(mut r)?) }
-    append_words(mut col, scratch, Change { added, written })
+    for _ in 0..col.key.width() { col.data.push(read64(mut r)?) }
+    append_stamp(mut col, Change { added, written })
+}
+
+// Only call after charging row and word counts against both the configured
+// budget and the actual remaining input. No payload-sized temporary is needed.
+priv fn reserve_records(mut col: Column, count: u64) {
+    col.data.reserve(count * col.key.width())
+    col.changes.reserve(count)
+    if count > CHANGE_BLOCK { col.blocks.reserve(1 + (count - 1) / CHANGE_BLOCK) }
 }
 
 priv fn read_checkpoint_table(
     mut w: World, mut r: std.bytes.Reader, mut budget: CheckpointBudget,
-    table: u64, mut scratch: Vec<u64>
+    table: u64
 ) fails { CheckpointError } {
     let n = read32(mut r)?.to_u64()
     let rows = read32(mut r)?.to_u64()
@@ -78,6 +85,11 @@ priv fn read_checkpoint_table(
     }
     charge_rows(mut budget, rows, n, words, false)?
     if intern_table(mut w, move keys) != table { fail .Malformed }
+    if rows == 0 { return }
+    prepare_columns(mut w.tables[table])
+    w.tables[table].entities.reserve(rows)
+    w.tables[table].entered.reserve(rows)
+    for col in mut w.tables[table].columns { reserve_records(mut col, rows) }
     let version = w.version()
     for row in 0..rows {
         let index = read32(mut r)?
@@ -91,7 +103,7 @@ priv fn read_checkpoint_table(
         // and mark this arrival at the loaded cursor, like a normal insertion.
         push_entity(mut w, table, e)
         for col in mut w.tables[table].columns {
-            read_checkpoint_record(mut col, mut r, version, mut scratch)?
+            read_checkpoint_record(mut col, mut r, version)?
         }
     }
     w.count += rows
@@ -152,7 +164,7 @@ priv fn read_checkpoint_memberships(mut w: World, mut r: std.bytes.Reader) fails
 }
 
 priv fn read_checkpoint_sparse(
-    mut w: World, mut r: std.bytes.Reader, mut budget: CheckpointBudget, mut scratch: Vec<u64>
+    mut w: World, mut r: std.bytes.Reader, mut budget: CheckpointBudget
 ) fails { CheckpointError } {
     if w.pools.is_empty() { return }
     let version = w.version()
@@ -160,12 +172,15 @@ priv fn read_checkpoint_sparse(
         let rows = read32(mut r)?.to_u64()
         if rows > w.len() { fail .Malformed }
         charge_rows(mut budget, rows, 1, w.pools[p].column.key.width(), true)?
+        w.pools[p].entities.reserve(rows)
+        w.pools[p].links.reserve(rows)
+        reserve_records(mut w.pools[p].column, rows)
         for row in 0..rows {
             let e = checkpoint_entity(w, read32(mut r)?)?
             let index = e.index().to_u64() - 1
             if sparse_row(w.pools[p], e).is_some() { fail .Malformed }
             if !has_page(w.pools[p], index / PAGE_SIZE) { charge_pages(mut budget, 1)? }
-            read_checkpoint_record(mut w.pools[p].column, mut r, version, mut scratch)?
+            read_checkpoint_record(mut w.pools[p].column, mut r, version)?
             w.pools[p].entities.push(e)
             w.pools[p].links.push(Neighbors { prev: std.u64.MAX, next: 0 })
             set_entry(mut w.pools[p], e, (row + 1).to_u32())
@@ -196,12 +211,11 @@ pub fn World.from_checkpoint(
     let w = World.with_limit(limit)
     w.change = version
     read_checkpoint_schema(mut w, mut r, counts, mut budget)?
-    let scratch = Vec.new<u64>()
     for table in 0..counts.tables {
-        read_checkpoint_table(mut w, mut r, mut budget, table, mut scratch)?
+        read_checkpoint_table(mut w, mut r, mut budget, table)?
     }
     read_checkpoint_free(mut w, mut r, counts.free)?
-    read_checkpoint_sparse(mut w, mut r, mut budget, mut scratch)?
+    read_checkpoint_sparse(mut w, mut r, mut budget)?
     read_checkpoint_graph(mut w, mut r, counts.pairs)?
     if !r.is_empty() { fail .Trailing }
     move w

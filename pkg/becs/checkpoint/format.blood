@@ -76,7 +76,7 @@ priv fn checkpoint_budget(
     left.max_records = std.num.min(left.max_records, 2097152)
     left.max_words = std.num.min(left.max_words, 8388608)
     left.max_sparse_pages = std.num.min(left.max_sparse_pages, 32768)
-    left.max_pairs = std.num.min(left.max_pairs, 65536)
+    left.max_pairs = std.num.min(left.max_pairs, 1048576)
     if reading {
         if size > left.max_bytes { fail .Limit }
         left.max_bytes = size

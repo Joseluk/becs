@@ -10,6 +10,7 @@ priv struct Field {
 @derive(Eq, Hash)
 pub struct Layout {
     priv table: u64
+    priv epoch: u64
     priv fields: Vec<Field>
     priv width: u64
 }
@@ -33,11 +34,11 @@ pub fn World.layout(mut w: World, keys: [Component]) -> Option<Layout> {
         signature.push(c)
     }
     let table = intern_table(mut w, move signature)
-    .Some(Layout { table, fields: move fields, width })
+    .Some(Layout { table, epoch: w.layout_epoch, fields: move fields, width })
 }
 
 priv fn matches_layout(w: World, layout: Layout) -> bool {
-    if layout.table >= w.tables.len() { return false }
+    if layout.epoch != w.layout_epoch || layout.table >= w.tables.len() { return false }
     let signature = w.tables[layout.table].signature
     if signature.len() != layout.fields.len() { return false }
     for i in 0..signature.len() {

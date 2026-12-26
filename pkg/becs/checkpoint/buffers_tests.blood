@@ -1,0 +1,50 @@
+namespace becs
+
+@budget(max_heap_allocs: 0)
+priv fn encode_again(w: World, mut bytes: Vec<u8>) fails { CheckpointError } {
+    let limits = CheckpointLimits {}
+    let size = w.checkpoint_size(limits)?
+    w.checkpoint_into(501, limits, mut bytes)?
+    assert bytes.len() == size
+}
+
+test "portable checkpoint preflight and output reuse preserve data on budget rejection" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    for i in 0u64..513 {
+        let e = spawn_one(mut w)
+        assert w.set(e, x, i)
+        if i % 3 == 0 { assert w.set(e, y, i) }
+    }
+    let limits = CheckpointLimits {}
+    let size = w.checkpoint_size(limits)?
+    let bytes = Vec.with_capacity<u8>(size)
+    encode_again(w, mut bytes)?
+    let expected = w.checkpoint(501, limits)?
+    assert bytes == expected
+    let tiny = CheckpointLimits { max_bytes: size - 1 }
+    assert (try w.checkpoint_into(501, tiny, mut bytes)).err() == .Some(CheckpointError.Limit)
+    assert bytes == expected
+    w.clear()
+    encode_again(w, mut bytes)?
+    assert bytes.len() < size
+    assert World.from_checkpoint(bytes, 501, limits)?.is_empty()
+}
+
+test "portable checkpoint supports explicit pair budgets above 65536" {
+    let w = World.new()
+    let follows = w.relation(.Exclusive)
+    let root = spawn_one(mut w)
+    for _ in 0..65537 {
+        let e = spawn_one(mut w)
+        assert w.link(e, follows, root)
+    }
+    assert (try w.checkpoint_size(CheckpointLimits {})).err() == .Some(CheckpointError.Limit)
+    let limits = CheckpointLimits { max_pairs: 65537 }
+    let bytes = w.checkpoint(904, limits)?
+    let loaded = World.from_checkpoint(bytes, 904, limits)?
+    assert loaded.in_degree(root) == 65537
+    assert loaded.checkpoint(904, limits)? == bytes
+    assert loaded.despawn(root) && loaded.pair_count() == 0 && loaded.len() == 65537
+}

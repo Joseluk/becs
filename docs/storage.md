@@ -72,6 +72,8 @@ when the table uses another order. Tags consume no words.
 See the [layout tests](../pkg/becs/storage/layout_tests.blood). The
 [movement scene](../examples/movement/scene.blood) uses one prepared layout
 for stationary entities and another for moving ones.
+Use [patches](patches.md) to apply several assignments and removals to
+existing entities with a single table transfer per entity.
 
 ## Choosing storage
 

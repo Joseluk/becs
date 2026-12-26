@@ -23,6 +23,7 @@ pub struct WorldStats {
     pub components: u64
     pub tables: u64
     pub empty_tables: u64 = 0
+    pub signature_keys: u64 = 0
     pub table_columns: u64 = 0
     pub transitions: u64 = 0
     pub pools: u64
@@ -56,6 +57,7 @@ pub fn World.stats(w: World) -> WorldStats {
     }
     for t in w.tables {
         if t.entities.is_empty() { report.empty_tables += 1 }
+        report.signature_keys += t.signature.len()
         report.table_columns += t.columns.len()
         report.transitions += t.edges.len()
         report.dense.rows += t.entities.len()

@@ -36,6 +36,8 @@ test "resume the one-score schema" {
 | Call | Result |
 |---|---|
 | `world.checkpoint(schema: u64, limits: CheckpointLimits)` | `Vec<u8>` or a typed `CheckpointError` failure |
+| `world.checkpoint_size(limits)` | Exact encoded bytes or a limit error without writing a buffer |
+| `world.checkpoint_into(schema, limits, mut bytes)` | Reuse an existing `Vec<u8>`. Budget failures leave the destination intact. |
 | `World.from_checkpoint(bytes: [u8], schema: u64, limits: CheckpointLimits)` | An independent `World` or a typed `CheckpointError` failure |
 | `world.component_at(index: u64)` | `Option<Component>` by zero-based component registration order |
 | `world.key_at<T: Word>(index: u64)` | `Option<Key<T>>` for a one-word component at that same index |
@@ -83,7 +85,7 @@ aggregate counts. Zero disallows the corresponding resource.
 | `max_records` | 524,288 | 2,097,152 | Dense cells and sparse members, including tags and prefab markers |
 | `max_words` | 1,048,576 | 8,388,608 | Payload words across all records |
 | `max_sparse_pages` | 4,096 | 32,768 | Occupied 256-slot pages, counted separately per pool |
-| `max_pairs` | 8,192 | 65,536 | Live directed edges |
+| `max_pairs` | 8,192 | 1,048,576 | Live directed edges |
 
 The world's own slot limit can be any `u32`, including zero. It governs future
 spawns. Decoding allocates only for slots actually present. Keep the input
@@ -92,13 +94,16 @@ The live world, indexes, spare vector capacity, graph traversal buffers and
 the input itself also need memory. Set limits appropriate to the host. A host
 allocator failure remains outside the typed failure contract.
 
-The encoder checks the exact size before allocating its output. The decoder
+The encoder checks the exact size before allocating its output. Graph ordering
+may need scratch storage even when the output buffer is reused. The decoder
 checks the header and minimum section sizes before constructing the world.
 It charges extra signatures, rows, record widths and sparse pages as they
 appear, checking counts by division before multiplying. It builds indexes
 using the ordinary world maps. Graph validation walks paths iteratively and
 finishes each tree edge once. Keep the pair and table caps conservative for
-untrusted data as map lookup cost also depends on hash distribution.
+untrusted data as map lookup cost also depends on hash distribution. See
+[storage reclamation](memory.md#reclaiming-signatures) if a world exceeds
+its table or signature budget even after despawning many entities.
 
 | `CheckpointError` | Meaning |
 |---|---|

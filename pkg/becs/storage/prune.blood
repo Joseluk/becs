@@ -1,0 +1,48 @@
+namespace becs
+
+/// Remove empty non-root archetypes and rebuild the plan masks. Current
+/// entity and table order is preserved. Future re-created signatures join
+/// at the end. A successful prune invalidates prepared layouts, so flush
+/// commands first and refresh layouts afterwards. Returns the number removed.
+pub fn World.prune_empty(mut w: World) -> u64 {
+    let removed = 0u64
+    for i in 1..w.tables.len() {
+        if w.tables[i].entities.is_empty() { removed += 1 }
+    }
+    if removed == 0 || w.layout_epoch == std.u64.MAX { return 0 }
+    let kept = w.tables.len() - removed
+    let tables = std.mem.replace(mut w.tables, Vec.with_capacity<Table>(kept))
+    w.layout_epoch += 1
+    w.archetypes = Map.with_capacity<Vec<Component>, u64>(kept)
+    w.occupied = Vec.filled((kept + 63) / 64, 0)
+    for t in move tables {
+        if t.entities.is_empty() && !t.signature.is_empty() { continue }
+        t.edges = Map.new()
+        let id = w.tables.len()
+        if !t.entities.is_empty() { w.occupied[id / 64] = w.occupied[id / 64] | table_bit(id) }
+        for e in t.entities { w.slots[e.slot.to_u64() - 1].table = id }
+        w.archetypes.insert(t.signature.clone(), id)
+        w.tables.push(move t)
+    }
+    let plans = w.queries.values_mut()
+    for plan in mut plans {
+        plan.blocks = []
+        for id in 0..w.tables.len() {
+            if matches_table(plan.filter, w.tables[id]) { add_table_match(mut plan.blocks, id) }
+        }
+    }
+    removed
+}
+
+/// Re-intern a layout after a prune, preserving its original input order.
+pub fn Layout.refresh(mut layout: Layout, mut w: World) -> bool {
+    if matches_layout(w, layout) { return true }
+    let keys = Vec.with_capacity<Component>(layout.fields.len())
+    for field in layout.fields {
+        if !known(w, field.key) { return false }
+        keys.push(field.key)
+    }
+    layout.table = intern_table(mut w, move keys)
+    layout.epoch = w.layout_epoch
+    true
+}

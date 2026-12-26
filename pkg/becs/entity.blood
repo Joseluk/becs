@@ -37,6 +37,7 @@ pub struct World {
     priv retired: u64
     priv components: Vec<Component>
     priv tables: Vec<Table>
+    priv layout_epoch: u64 = 0
     priv occupied: Vec<u64>
     priv archetypes: Map<Vec<Component>, u64>
     priv pools: Vec<Sparse>

@@ -11,9 +11,8 @@ priv struct Table {
 }
 
 priv fn new_table(move signature: Vec<Component>) -> Table {
-    let columns = Vec.with_capacity<Column>(signature.len())
-    for c in signature { columns.push(new_column(c)) }
-    Table { signature: move signature, entities: [], entered: [], columns: move columns, edges: Map.new() }
+    // A prepared but unpopulated signature needs no column descriptors.
+    Table { signature: move signature, entities: [], entered: [], columns: [], edges: Map.new() }
 }
 
 // Only an empty table can have released its column descriptors.

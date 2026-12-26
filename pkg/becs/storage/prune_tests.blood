@@ -1,0 +1,104 @@
+namespace becs
+
+test "pruning recovers checkpoint budget after a long chain of tag transitions" {
+    let w = World.new()
+    let e = spawn_one(mut w)
+    let keys = Vec.with_capacity<Component>(181)
+    for _ in 0..181 {
+        let c = w.register_words(.Table, 0)
+        keys.push(c)
+        assert w.add(e, c)
+    }
+    let marker = keys[180]
+    let q = w.query(Filter.new().with(marker))
+    assert w.stats().signature_keys == 16471 && w.count(q) == 1
+    let limits = CheckpointLimits {}
+    assert (try w.checkpoint_size(limits)).err() == .Some(CheckpointError.Limit)
+    w.clear()
+    w.compact()
+    let stats = w.stats()
+    assert stats.table_columns == 0 && stats.signature_keys == 16471 && stats.tables == 182
+    assert (try w.checkpoint(11, limits)).err() == .Some(CheckpointError.Limit)
+    let generous = CheckpointLimits { max_columns: 16471 }
+    let bytes = w.checkpoint(11, generous)?
+    let loaded = World.from_checkpoint(bytes, 11, generous)?
+    assert loaded.stats().table_columns == 0 && loaded.stats().signature_keys == 16471
+    assert loaded.checkpoint(11, generous)? == bytes
+    assert w.prune_empty() == 181 && w.prune_empty() == 0
+    assert w.stats().signature_keys == 0 && w.stats().tables == 1
+    let small = w.checkpoint(11, limits)?
+    assert w.checkpoint_size(limits)? == small.len() && small.len() < bytes.len()
+    let revived = spawn_one(mut w)
+    assert !w.alive(e) && revived.index() == e.index() && w.add(revived, marker)
+    assert w.matches(q, revived) && w.count(q) == 1
+    check_rows(w)
+}
+
+test "pruning preserves live table order, queries, typed data, and sparse and graph access" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Table)
+    let rare = w.register(.Sparse)
+    let r = w.relation(.Exclusive)
+    let all = w.query(Filter.new())
+    let matching = w.query(Filter.new().with(x).with(rare))
+    let root = spawn_one(mut w)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    assert w.set(b, x, 20)
+    let .Some(old_layout) = w.layout([x]) else {
+        assert false
+        return
+    }
+    for _ in 0..196 {
+        let c = w.register_words(.Table, 0)
+        assert w.layout([c, x]).is_some()
+    }
+    let .Some(layout) = w.layout([y, x]) else {
+        assert false
+        return
+    }
+    let .Some(c) = w.spawn_in(layout, [75, 43]) else {
+        assert false
+        return
+    }
+    assert w.set(a, x, 5) && w.set(a, rare, 1)
+    assert w.set(c, rare, 4) && w.link(c, r, root)
+    let .Some(patch) = w.patch([y], []) else {
+        assert false
+        return
+    }
+    assert patch.apply(mut w, a, [16])
+    let order = batch_order(w, all)
+    let active = batch_order(w, matching)
+    let linked = w.query(Filter.new().pair(r, root))
+    let version = w.version()
+    let queue = Commands.new()
+    queue.spawn_in(old_layout, [8])
+    assert w.prune_empty() == 196
+    assert batch_order(w, all) == order && batch_order(w, matching) == active
+    assert w.count(linked) == 1 && w.first(linked) == .Some(c)
+    assert w.get(c, x) == .Some(43) && w.get(c, y) == .Some(75)
+    assert w.get(c, rare) == .Some(4) && w.version() == version
+    assert w.spawn_in(old_layout, [1]).is_none() && w.spawn_in(layout, [1, 2]).is_none()
+    assert w.flush(mut queue).rejected.len() == 1 && w.version() == version
+    assert layout.refresh(mut w) && old_layout.refresh(mut w)
+    let .Some(new) = w.spawn_in(layout, [6, 3]) else {
+        assert false
+        return
+    }
+    assert w.get(new, x) == .Some(3) && w.get(new, y) == .Some(6)
+    assert patch.apply(mut w, b, [11]) && w.get(b, y) == .Some(11)
+    assert w.remove(b, y) && w.get(b, x) == .Some(20)
+    assert w.prune_empty() == 0
+    assert w.spawn_in(old_layout, [14]).is_some()
+    check_rows(w)
+}
+
+test "layout epochs never wrap during table pruning" {
+    let w = World.new()
+    let x = w.register(.Table)
+    assert w.layout([x]).is_some()
+    w.layout_epoch = std.u64.MAX
+    assert w.prune_empty() == 0 && w.stats().tables == 2
+}

@@ -1,6 +1,6 @@
 namespace becs
 
-priv fn checkpoint_size(
+priv fn encoded_size(
     w: World, counts: CheckpointCounts, limits: CheckpointLimits
 ) -> u64 fails { CheckpointError } {
     let budget = checkpoint_budget(limits, false, 0)?
@@ -64,18 +64,38 @@ priv fn write_checkpoint_sparse(mut out: std.bytes.Bytes, w: World) fails { Chec
     }
 }
 
+priv fn checkpoint_counts(w: World) -> CheckpointCounts {
+    CheckpointCounts {
+        components: w.components.len(), relations: w.graph.kinds.len()
+        slots: w.slots.len(), tables: w.tables.len()
+        free: w.slots.len() - w.len() - w.retired, pairs: w.pair_count()
+    }
+}
+
+/// Check limits and report the exact wire size without creating an image.
+pub fn World.checkpoint_size(w: World, limits: CheckpointLimits) -> u64 fails { CheckpointError } {
+    encoded_size(w, checkpoint_counts(w), limits)?
+}
+
 /// Encode world data into owned little-endian bytes. The application identifies
 /// its ordered registrations and word encodings with a stable schema number.
 pub fn World.checkpoint(
     w: World, schema: u64, limits: CheckpointLimits
 ) -> Vec<u8> fails { CheckpointError } {
-    let counts = CheckpointCounts {
-        components: w.components.len(), relations: w.graph.kinds.len()
-        slots: w.slots.len(), tables: w.tables.len()
-        free: w.slots.len() - w.len() - w.retired, pairs: w.pair_count()
-    }
-    let size = checkpoint_size(w, counts, limits)?
-    let out = std.bytes.Bytes.with_capacity(size)
+    let bytes = Vec.new<u8>()
+    w.checkpoint_into(schema, limits, mut bytes)?
+    move bytes
+}
+
+/// Reuse an output buffer. A size or resource limit failure leaves it intact.
+pub fn World.checkpoint_into(
+    w: World, schema: u64, limits: CheckpointLimits, mut bytes: Vec<u8>
+) fails { CheckpointError } {
+    let counts = checkpoint_counts(w)
+    let size = encoded_size(w, counts, limits)?
+    let out = std.bytes.Bytes.from_vec(std.mem.replace(mut bytes, []))
+    out.clear()
+    out.reserve(size)
     out.push_u32_le(CHECKPOINT_MAGIC)
     out.push_u32_le(CHECKPOINT_VERSION)
     out.push_u64_le(schema)
@@ -110,5 +130,5 @@ pub fn World.checkpoint(
         out.push_u32_le(pair.target.index())
     }
     if out.len() != size { fail .Malformed }
-    out.into_vec()
+    bytes = out.into_vec()
 }
