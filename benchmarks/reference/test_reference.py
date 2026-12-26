@@ -4,6 +4,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -47,6 +48,19 @@ class RunnerTests(unittest.TestCase):
 
 
 class ProgramTests(unittest.TestCase):
+    def test_baseline_alternates_and_checks_both_clients(self):
+        baseline = run.PROGRAMS["flecs"]
+        current = run.PROGRAMS.get("becs", run.PROGRAMS["entt"])
+        result = subprocess.run(
+            [sys.executable, run.__file__, "5", "2", "--csv", "--repeat", "2",
+             "--baseline", baseline, "--becs", current],
+            check=True, capture_output=True, text=True,
+        )
+        rows = [line.split(",") for line in result.stdout.splitlines()[1:]]
+        self.assertEqual([row[1] for row in rows], ["baseline", "becs", "becs", "baseline"])
+        for row in rows:
+            self.assertEqual(tuple(map(int, row[2:8])), run.model(5, 2))
+
     def test_movement(self):
         for n, t in [(1, 1), (2, 2), (4, 1), (5, 2), (1025, 7),
                      (79, 10_000), (1_000_000, 1), (100_000, 120)]:

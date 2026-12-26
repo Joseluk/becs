@@ -42,6 +42,10 @@ By default the runner starts three rounds of fresh processes, one at a time
 in Flecs, EnTT, Bevy order, with 100000 entities and 120 passes. It writes
 the round and name to stderr and the checked raw rows to stdout in that order.
 With `--csv` the output includes a header, round numbers and program names.
+Use `--baseline path/to/older --becs path/to/newer --repeat 9 --csv` to
+compare two already built versions. This mode skips the external clients and
+alternates which binary runs first. It checks every sample against the same
+model before printing it.
 The Python model computes each final position directly from its initial value
 and total displacement. A malformed row, wrong count or sum, negative time or
 failed process stops the run. The tests cover the limits of each argument

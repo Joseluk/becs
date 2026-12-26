@@ -103,6 +103,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=3, help="fresh processes per program (default 3)")
     parser.add_argument("--build", action="store_true", help="fetch, verify and build references first")
     parser.add_argument("--becs", type=Path, help="also check this existing becs executable")
+    parser.add_argument("--baseline", type=Path, help="compare two becs binaries in alternating order")
     parser.add_argument("--only", choices=[*PROGRAMS, "becs"], help="select one program")
     parser.add_argument("--csv", action="store_true", help="prefix checked rows with round and name")
     args = parser.parse_args()
@@ -110,10 +111,14 @@ def main():
         parser.error("require 1 <= N <= 1000000, 1 <= T <= 10000 and positive --repeat")
     if args.only == "becs" and not args.becs:
         parser.error("--only becs requires --becs PATH")
+    if args.baseline and (not args.becs or args.only or args.build):
+        parser.error("--baseline requires --becs and cannot be combined with --build or --only")
 
     programs = PROGRAMS.copy()
     if args.becs:
         programs["becs"] = args.becs.resolve(strict=True)
+    if args.baseline:
+        programs = {"baseline": args.baseline.resolve(strict=True), "becs": programs["becs"]}
     if args.only:
         programs = {args.only: programs[args.only]}
     for name, path in programs.items():
@@ -126,7 +131,10 @@ def main():
     if args.csv:
         print("round,program,n,ticks,matched,sum_x,sum_y,sum_squared_xy,build_ns,step_ns")
     for sample in range(1, args.repeat + 1):
-        for name, path in programs.items():
+        order = list(programs.items())
+        if args.baseline and sample % 2 == 0:
+            order.reverse()
+        for name, path in order:
             print(f"{sample}/{args.repeat} {name}", file=sys.stderr, flush=True)
             raw = subprocess.check_output([path, str(args.n), str(args.t)])
             row = checked_row(raw, expected)
