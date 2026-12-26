@@ -32,6 +32,10 @@ jobs:
           mkdir -p target
           blood build movement.main --release -o target/becs-movement
           python3 benchmarks/reference/run.py --becs target/becs-movement --only becs --repeat 1
+      - name: Replay structural edits against a reference model
+        run: |
+          blood build contract.main --release -o target/becs-contract
+          python3 benchmarks/reference/contract.py --becs target/becs-contract --only-becs
 
   windows:
     name: test on Windows

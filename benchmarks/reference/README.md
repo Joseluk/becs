@@ -69,6 +69,30 @@ N T matched_per_tick sum_x sum_y sum_squared_xy build_ns step_ns
   widen to signed 64 bits before computing `x*x + y*y`. Validation, printing
   and teardown are outside the measured intervals.
 
+## Shared behavior with Flecs
+
+The [Flecs client](contract.c), [becs client](../../examples/contract/main.blood)
+and [Python model](contract.py) replay 4096 edits on 32 logical entities.
+Every 64 edits the checker compares every component, all directed links and
+the number of matches for A without B. Both clients also verify that deletion
+followed by creation leaves the former handle dead. The sequence includes
+overwrites, repeated removals, additions and removals of relationships, and
+cleanup when either endpoint disappears. A is a table component in both.
+B uses sparse storage in becs. Compare the behavior without assuming identical
+numeric handles or row order.
+
+The structural client enables `FLECS_QUERY_PLANS` for the negative query term
+and keeps assertions on. The timed movement client has only positive terms.
+
+```sh
+blood build contract.main --release -o target/becs-contract
+python benchmarks/reference/contract.py --becs target/becs-contract --build
+```
+
+Use `--only-becs` in place of `--build` for the offline check. On Windows,
+append `.exe` to the becs path. This intentionally covers only the shared
+subset of operations, independently of the timed scene.
+
 ## Differences and sources
 
 The clients use each library's usual storage and iteration order. There is

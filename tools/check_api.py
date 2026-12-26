@@ -1,0 +1,102 @@
+"""Exercise the public borrow and identity boundaries with the pinned Blood compiler."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+SAMPLES = {
+    "valid": """
+pub fn check(w: becs.World, e: becs.Entity) -> bool { w.alive(e) }
+""",
+    "private_slot": """
+pub fn illegal(e: becs.Entity) -> u32 { e.slot }
+""",
+    "private_fields": """
+pub fn illegal() -> becs.Entity { becs.Entity { slot: 1, version: 1 } }
+""",
+    "record_after_delete": """
+pub fn illegal(mut w: becs.World, e: becs.Entity, key: becs.Component) -> u64 {
+    let .Some(values) = w.get_words(e, key) else { return 0 }
+    w.despawn(e)
+    values[0]
+}
+""",
+    "edit_while_reading": """
+pub fn illegal(mut w: becs.World, query: becs.Query) {
+    w.each(query, 4) { b =>
+        for e in b.entities() { w.despawn(e) }
+    }
+    ()
+}
+""",
+    "edit_while_writing": """
+pub fn illegal(mut w: becs.World, query: becs.Query, key: becs.Component) {
+    w.update(query, key, 4) { b, mut values =>
+        for e in b.entities() { w.despawn(e) }
+        values[0] = 9
+    }
+    ()
+}
+""",
+    "batch_escape": """
+pub fn illegal(w: becs.World, query: becs.Query, key: becs.Component) -> u64 {
+    let result: Option<[u64]> = .None
+    w.each(query, 4) { b => result = b.column(key) }
+    let .Some(record) = result else { return 0 }
+    record[0]
+}
+""",
+    "readonly_mutation": """
+pub fn illegal(w: becs.World, query: becs.Query, key: becs.Component) {
+    w.each(query, 4) { b =>
+        if b.column(key) is .Some(data) { data[0] = 5 }
+    }
+    ()
+}
+""",
+}
+
+EXPECTED = {
+    "private_slot": "sealed_field_read",
+    "private_fields": "privacy_violation",
+    "record_after_delete": "live_view",
+    "edit_while_reading": "call_aliases",
+    "edit_while_writing": "call_aliases",
+    "batch_escape": "view_escapes",
+    "readonly_mutation": "cannot_mutate_immutable_borrow",
+}
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    (root / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root / "target") as tmp:
+        project = Path(tmp)
+        (project / "workspace.blood").write_text(
+            'Workspace { members: ["becs", "consumer"] }\n', encoding="utf-8"
+        )
+        shutil.copytree(root / "pkg" / "becs", project / "becs")
+        consumer = project / "consumer"
+        consumer.mkdir()
+        (consumer / "package.blood").write_text(
+            'Package { name: "consumer", src: ".", caps: [], deps: [Dep { name: "becs" }] }\n',
+            encoding="utf-8",
+        )
+        for name, body in SAMPLES.items():
+            (consumer / "lib.blood").write_text("namespace consumer\n" + body, encoding="utf-8")
+            check = subprocess.run(
+                ["blood", "check", "--no-color"], cwd=project, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace"
+            )
+            if name == "valid":
+                if check.returncode:
+                    raise SystemExit(f"Consumer control case failed.\n{check.stdout}")
+            elif check.returncode != 1 or EXPECTED[name] not in check.stdout:
+                raise SystemExit(f"Expected {EXPECTED[name]} for {name}.\n{check.stdout}")
+            print(f"{name} passed")
+
+
+if __name__ == "__main__":
+    main()

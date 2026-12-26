@@ -1,0 +1,7 @@
+Package {
+    name: "contract"
+    entry: "contract.main"
+    src: "."
+    deps: [Dep { name: "becs" }]
+    caps: [.Stdio]
+}

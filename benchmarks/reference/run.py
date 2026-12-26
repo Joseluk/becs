@@ -13,6 +13,7 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 TARGET = HERE / "target"
 EXE = ".exe" if os.name == "nt" else ""
+CONTRACT = TARGET / ("flecs-contract" + EXE)
 PROGRAMS = {
     "flecs": TARGET / ("flecs-movement" + EXE),
     "entt": TARGET / ("entt-movement" + EXE),
@@ -36,11 +37,15 @@ def fetch(source, digest):
 
 
 def native_command(name):
-    if name == "flecs":
+    output = CONTRACT if name == "contract" else PROGRAMS[name]
+    if name in ("flecs", "contract"):
         fetch(f"{FLECS}/flecs.h", "5cb63ed919653774b50371128c6908560f90a7fdfb7ca3f7e0fe1e0e30f6a76f")
         fetch(f"{FLECS}/flecs.c", "56aad77cf5f9c958425a1fc0a5e53ef03f32f9e93f81fcb7c41bc409c2615a60")
-        sources = [HERE / "movement.c", "flecs.c"]
+        sources = [HERE / ("contract.c" if name == "contract" else "movement.c"), "flecs.c"]
         defines = ["FLECS_CUSTOM_BUILD", "FLECS_OS_API_IMPL", "FLECS_CACHED_QUERIES"]
+        if name == "contract":
+            # The negative term needs a query plan in this minimal Flecs build.
+            defines.extend(["FLECS_QUERY_PLANS", "FLECS_KEEP_ASSERT"])
         msvc = ["/std:c17", *("/D" + d for d in defines)]
         posix = [os.getenv("CC", "cc"), "-std=gnu17", "-pthread", *("-D" + d for d in defines)]
         libs = ["-lm"]
@@ -52,8 +57,8 @@ def native_command(name):
         libs = []
     if os.name == "nt":
         return ["cl", "/nologo", "/O2", "/DNDEBUG", "/I.", *msvc, *sources,
-                "/Fe:" + PROGRAMS[name].name]
-    return [*posix, "-O3", "-DNDEBUG", "-I.", *sources, "-o", PROGRAMS[name], *libs]
+                "/Fe:" + output.name]
+    return [*posix, "-O3", "-DNDEBUG", "-I.", *sources, "-o", output, *libs]
 
 
 def build(name):

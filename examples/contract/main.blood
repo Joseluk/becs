@@ -1,0 +1,65 @@
+namespace contract
+
+// Logical indices are shared across clients. Allocator-specific identifiers are not.
+priv fn draw(mut state: u64, limit: u64) -> u64 {
+    state = state * 48271 % 2147483647
+    state % limit
+}
+
+@derive(Copy, Show)
+priv struct BadIdentity {}
+
+pub fn main() fails { std.sys.IoError, BadIdentity } {
+    provide { std.sys.Host } {
+        let w = becs.World.with_limit(32)
+        let a = w.register(.Table)
+        let b = w.register(.Sparse)
+        let follows = w.relation(.Many)
+        let query = w.query(becs.Filter.new().with(a).without(b))
+        let ids = Vec.with_capacity<becs.Entity>(32)
+        for _ in 0..32 {
+            let .Some(e) = w.spawn() else { fail BadIdentity {} }
+            ids.push(e)
+        }
+        let state = 5831u64
+        for frame in 0u64..64 {
+            for _ in 0..64 {
+                let i = draw(mut state, 32)
+                let j = (i + 1 + draw(mut state, 31)) % 32
+                let op = draw(mut state, 8)
+                let value = 1 + draw(mut state, 1000000)
+                let e = ids[i]
+                if op == 0 {
+                    if !w.despawn(e) { fail BadIdentity {} }
+                    let .Some(next) = w.spawn() else { fail BadIdentity {} }
+                    if w.alive(e) || !w.alive(next) { fail BadIdentity {} }
+                    ids[i] = next
+                } else if op <= 2 {
+                    let _ = w.set(e, a, value)
+                } else if op == 3 {
+                    let _ = w.set(e, b, value)
+                } else if op == 4 {
+                    let _ = w.remove(e, a)
+                } else if op == 5 {
+                    let _ = w.remove(e, b)
+                } else if op == 6 {
+                    let _ = w.link(e, follows, ids[j])
+                } else {
+                    let _ = w.unlink(e, follows, ids[j])
+                }
+            }
+            let line = "$frame ${w.count(query)}"
+            for e in ids {
+                let x = w.get(e, a) ?? 0
+                let y = w.get(e, b) ?? 0
+                let edges = 0u64
+                for j in 0..ids.len() {
+                    if w.has_pair(e, follows, ids[j]) { edges = edges | (1u64 << j) }
+                }
+                line.push(" $x $y $edges")
+            }
+            line.push("\n")
+            std.sys.Stdio.write_out(line)?
+        }
+    }
+}
