@@ -1,0 +1,7 @@
+/// An entity component system for games. It follows [Flecs](https://github.com/SanderMertens/flecs).
+namespace becs
+
+/// The revision of Flecs that this follows.
+pub const FLECS_REVISION: str = "6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402"
+
+test "the revision is a whole one" { assert FLECS_REVISION.len() == 40 }
