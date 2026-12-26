@@ -34,6 +34,7 @@ pub struct World {
     priv free: u32
     priv limit: u32
     priv count: u64
+    priv retired: u64
     priv components: Vec<Component>
     priv tables: Vec<Table>
     priv archetypes: Map<Vec<Component>, u64>
@@ -49,7 +50,7 @@ pub fn World.with_limit(limit: u32) -> World {
     let archetypes = Map.new<Vec<Component>, u64>()
     archetypes.insert([], 0)
     World {
-        slots: [], free: 0, limit, count: 0
+        slots: [], free: 0, limit, count: 0, retired: 0
         components: [], tables: [new_table([])], archetypes, pools: [], change: 0
         queries: std.SlotMap.new()
     }
@@ -57,6 +58,9 @@ pub fn World.with_limit(limit: u32) -> World {
 
 pub fn World.len(w: World) -> u64 { w.count }
 pub fn World.is_empty(w: World) -> bool { w.count == 0 }
+
+/// Number of identities available under this world's slot limit, excluding retired slots.
+pub fn World.remaining(w: World) -> u64 { w.limit.to_u64() - w.count - w.retired }
 
 pub fn World.alive(w: World, e: Entity) -> bool {
     if e.slot == 0 || e.slot.to_u64() > w.slots.len() { return false }
@@ -66,22 +70,25 @@ pub fn World.alive(w: World, e: Entity) -> bool {
 
 /// Allocate a fresh identity, or return None if the slot limit is reached.
 pub fn World.spawn(mut w: World) -> Option<Entity> {
+    allocate(mut w, 0)
+}
+
+priv fn allocate(mut w: World, table: u64) -> Option<Entity> {
     let index = w.free
     if index == 0 {
         if w.slots.len() >= w.limit.to_u64() { return .None }
-        w.slots.push(Slot { generation: 1, table: 0, row: 0 })
+        w.slots.push(Slot { generation: 1, table, row: 0 })
         index = w.slots.len().to_u32()
     } else {
         let i = index.to_u64() - 1
         w.free = w.slots[i].row
-        w.slots[i].table = 0
-        w.slots[i].row = 0
+        w.slots[i].table = table
     }
     let i = index.to_u64() - 1
     let e = Entity { slot: index, version: w.slots[i].generation }
-    w.slots[i].row = w.tables[0].entities.len().to_u32()
-    w.tables[0].entities.push(e)
-    w.tables[0].entered.push(w.change)
+    w.slots[i].row = w.tables[table].entities.len().to_u32()
+    w.tables[table].entities.push(e)
+    w.tables[table].entered.push(w.change)
     w.count += 1
     .Some(e)
 }
@@ -100,6 +107,8 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
         w.slots[i].generation = e.version + 1
         w.slots[i].row = w.free
         w.free = e.slot
+    } else {
+        w.retired += 1
     }
     w.count -= 1
     true

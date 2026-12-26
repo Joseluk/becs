@@ -53,15 +53,19 @@ priv fn transition(mut w: World, source: u64, c: Component) -> u64 {
     } else {
         keys.insert(i, c) ?? ()
     }
-    let dest = w.archetypes.get_cloned(keys) ?? w.tables.len()
-    if dest == w.tables.len() {
-        w.archetypes.insert(keys.clone(), dest)
-        w.tables.push(new_table(move keys))
-        cache_table(mut w, dest)
-    }
+    let dest = intern_table(mut w, move keys)
     w.tables[source].edges.insert(c.id, dest)
     w.tables[dest].edges.insert(c.id, source)
     dest
+}
+
+priv fn intern_table(mut w: World, move keys: Vec<Component>) -> u64 {
+    if w.archetypes.get_cloned(keys) is .Some(id) { return id }
+    let id = w.tables.len()
+    w.archetypes.insert(keys.clone(), id)
+    w.tables.push(new_table(move keys))
+    cache_table(mut w, id)
+    id
 }
 
 // Compact the entire row together, including change stamps. Repair the

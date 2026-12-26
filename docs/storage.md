@@ -49,6 +49,26 @@ interpreting pointers or managing resources referenced by the words. Keep string
 assets and other variable-sized owners in a separate store and use application keys.
 Choose encodings that accept the full range of values your raw writers can produce.
 
+## Prepared spawns
+
+Use `let .Some(layout) = world.layout([velocity, position]) else { return }`
+to prepare a repeated combination of distinct table keys. The layout interns
+only the final archetype. Values follow the order of the supplied keys, even
+when the table uses another order. Tags consume no words.
+
+* `spawn_in(layout, words)` returns one optional entity and accepts a tag-only
+  layout with an empty input.
+* `spawn_batch(layout, words)` accepts consecutive records of the same width.
+  It rejects zero-width layouts, partial records and batches that cannot fit
+  in `world.remaining()`. Validation happens before any slot is allocated.
+  The result owns the new handles in input order. Use
+  `spawn_batch_into(layout, words, mut ids)` to append to a reusable buffer.
+  A batch has one insertion version.
+
+See the [layout tests](../pkg/becs/storage/layout_tests.blood). The
+[movement scene](../examples/movement/scene.blood) uses one prepared layout
+for stationary entities and another for moving ones.
+
 ## Choosing storage
 
 * **Table** groups entities by their sorted set of table keys. Every column is

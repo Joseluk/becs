@@ -12,6 +12,7 @@ application identity if they must outlive a world.
 | `world.alive(e) -> bool` | True only for a live slot with the same generation. |
 | `world.despawn(e) -> bool` | Invalidates a live identity immediately. A repeated or stale request returns false and does nothing. |
 | `world.len() -> u64`, `world.is_empty() -> bool` | Count live entities only. |
+| `world.remaining() -> u64` | Count reusable and as yet unallocated slots within the limit. |
 | `e.index() -> u32`, `e.generation() -> u32` | Both start at 1. Keep both. |
 | `becs.Entity.from_parts(index: u32, generation: u32) -> Option<becs.Entity>` | Rejects either zero. Check the result with `world.alive` on every use. |
 

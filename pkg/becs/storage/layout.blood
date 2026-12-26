@@ -1,0 +1,108 @@
+namespace becs
+
+@derive(Copy)
+priv struct Field {
+    key: Component
+    offset: u64
+}
+
+/// A reusable dense spawn layout. Supply words in the original key order.
+pub struct Layout {
+    priv table: u64
+    priv fields: Vec<Field>
+    priv width: u64
+}
+
+pub fn Layout.width(layout: Layout) -> u64 { layout.width }
+
+/// Intern only the final archetype. Sparse, unknown and duplicate keys are rejected.
+pub fn World.layout(mut w: World, keys: [Component]) -> Option<Layout> {
+    let fields = Vec.with_capacity<Field>(keys.len())
+    let width = 0u64
+    for key in keys {
+        if key.pool != 0 || !known(w, key) { return .None }
+        fields.push(Field { key, offset: width })
+        width += key.width()
+    }
+    fields.sort_by { a, b => a.key.id.cmp(b.key.id) }
+    let signature = Vec.with_capacity<Component>(fields.len())
+    for i in 0..fields.len() {
+        let c = fields[i].key
+        if i > 0 && fields[i - 1].key == c { return .None }
+        signature.push(c)
+    }
+    let table = intern_table(mut w, move signature)
+    .Some(Layout { table, fields: move fields, width })
+}
+
+priv fn matches_layout(w: World, layout: Layout) -> bool {
+    if layout.table >= w.tables.len() { return false }
+    let signature = w.tables[layout.table].signature
+    if signature.len() != layout.fields.len() { return false }
+    for i in 0..signature.len() {
+        if signature[i] != layout.fields[i].key { return false }
+    }
+    true
+}
+
+priv fn append_record(mut t: Table, layout: Layout, words: [u64], stamp: Change) {
+    for i in 0..layout.fields.len() {
+        let field = layout.fields[i]
+        let end = field.offset + field.key.width()
+        append_words(mut t.columns[i], words[field.offset..end], stamp)
+    }
+}
+
+/// Spawn directly into the destination table. A wrong record length changes nothing.
+pub fn World.spawn_in(mut w: World, layout: Layout, words: [u64]) -> Option<Entity> {
+    if layout.width != words.len() || !matches_layout(w, layout) { return .None }
+    let .Some(e) = allocate(mut w, layout.table) else { return .None }
+    if !layout.fields.is_empty() {
+        let version = next_change(mut w)
+        let stamp = Change { added: version, written: version }
+        append_record(mut w.tables[layout.table], layout, words, stamp)
+    }
+    .Some(e)
+}
+
+/// Insert complete records in input order. Reject partial data, zero-width layouts
+/// and insufficient slot capacity before allocating any identities. The caller
+/// owns the returned handles and can use them immediately with the world.
+pub fn World.spawn_batch(mut w: World, layout: Layout, words: [u64]) -> Option<Vec<Entity>> {
+    let ids = Vec.new<Entity>()
+    if !w.spawn_batch_into(layout, words, mut ids) { return .None }
+    .Some(move ids)
+}
+
+/// Append the new IDs to an existing buffer. A rejected batch leaves it unchanged.
+pub fn World.spawn_batch_into(
+    mut w: World, layout: Layout, words: [u64], mut ids: Vec<Entity>
+) -> bool {
+    let width = layout.width
+    if width == 0 || words.len() % width != 0 || !matches_layout(w, layout) { return false }
+    let count = words.len() / width
+    if count > w.remaining() { return false }
+    let table = layout.table
+    if count != 0 {
+        ids.reserve(count)
+        w.tables[table].entities.reserve(count)
+        w.tables[table].entered.reserve(count)
+        for col in mut w.tables[table].columns {
+            col.data.reserve(count * col.key.width())
+            col.changes.reserve(count)
+        }
+        let version = next_change(mut w)
+        let stamp = Change { added: version, written: version }
+        for i in 0..count {
+            let .Some(e) = allocate(mut w, table) else {
+                // The capacity check covers the entire request.
+                assert false
+                return false
+            }
+            ids.push(e)
+            let offset = i * width
+            append_record(mut w.tables[table], layout, words[offset..offset + width], stamp)
+        }
+    }
+    true
+}

@@ -66,11 +66,13 @@ test "the final generation retires the slot without wrapping" {
     assert last.generation() == std.u32.MAX
     assert !w.alive(prior) && !w.alive(original)
     assert w.despawn(last)
+    assert w.remaining() == 1
     assert !w.alive(last)
     let other = spawn_one(mut w)
     assert other.index() != last.index()
     assert w.spawn().is_none()
     assert w.despawn(other)
+    assert w.remaining() == 1
     assert w.is_empty()
     let none = World.with_limit(0)
     assert none.spawn().is_none()

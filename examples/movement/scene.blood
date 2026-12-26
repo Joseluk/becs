@@ -41,13 +41,17 @@ priv fn build(n: u64) -> Scene fails { InvalidScene } {
     let world = becs.World.with_limit(n.to_u32())
     let position = world.key<Vector>(.Table)
     let velocity = world.key<Vector>(.Table)
+    let .Some(still) = world.layout([position.component()]) else { fail InvalidScene {} }
+    let .Some(moving) = world.layout([position.component(), velocity.component()]) else {
+        fail InvalidScene {}
+    }
     for i in 0..n {
-        let .Some(e) = world.spawn() else { fail InvalidScene {} }
         let p = Vector { x: (i % 1024).to_i32(), y: (i % 257).to_i32() }
-        if !position.set(mut world, e, p) { fail InvalidScene {} }
-        if i % 4 != 0 {
+        if i % 4 == 0 {
+            if world.spawn_in(still, [p.pack()]).is_none() { fail InvalidScene {} }
+        } else {
             let v = Vector { x: (i % 7).to_i32() - 3, y: (i % 11).to_i32() - 5 }
-            if !velocity.set(mut world, e, v) { fail InvalidScene {} }
+            if world.spawn_in(moving, [p.pack(), v.pack()]).is_none() { fail InvalidScene {} }
         }
     }
     let movers = world.query(becs.Filter.new().with(position.component()).with(velocity.component()))
