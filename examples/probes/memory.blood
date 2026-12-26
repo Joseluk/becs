@@ -1,0 +1,76 @@
+namespace probes.memory
+
+// Container capacities come from the public inspection API. There is no
+// dependency on an OS allocator, a working set sampler or a timing source.
+priv fn report(w: becs.World, stage: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let s = w.stats()
+    let words = s.dense.words + s.sparse.words
+    let capacity = s.dense.word_capacity + s.sparse.word_capacity
+    let line = "$stage,${s.live},${s.issued},${s.tables},${s.empty_tables},${s.table_columns}"
+    line.push(",$words,$capacity,${s.index_pages},${s.spare_pages},${s.pairs},${s.edge_slots}\n")
+    std.sys.Stdio.write_out(line)?
+}
+
+@derive(Copy, Show)
+priv struct BadState {}
+
+priv fn run(n: u64, print: bool) needs { std.sys.Stdio } fails { BadState, std.sys.IoError } {
+    let w = becs.World.with_limit((n + 1).to_u32())
+    let value = w.register_words(.Table, 8)
+    let extra = w.register_words(.Sparse, 2)
+    let owner = w.relation(.Exclusive)
+    let .Some(root) = w.spawn() else { fail BadState {} }
+    let linked = w.query(becs.Filter.new().with(value).pair(owner, root))
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    let layouts = Vec.with_capacity<becs.Layout>(64)
+    for _ in 0..64 {
+        let marker = w.register_words(.Table, 0)
+        let .Some(layout) = w.layout([value, marker]) else { fail BadState {} }
+        layouts.push(move layout)
+    }
+    for i in 0..n {
+        let .Some(e) = w.spawn_in(layouts[i % 64], [i, 1, 2, 3, 4, 5, 6, 7]) else { fail BadState {} }
+        ids.push(e)
+        if i % 3 != 0 { assert w.set_words(e, extra, [i, 42]) }
+        assert w.link(e, owner, root)
+    }
+    if print { report(w, "full")? }
+    for i in 0..n {
+        if i % 16 != 0 { assert w.despawn(ids[i]) }
+    }
+    if print { report(w, "purged")? }
+    let expected = w.ordered(linked)
+    let cursor = w.version()
+    w.trim_empty()
+    if print { report(w, "trimmed")? }
+    w.compact()
+    if print { report(w, "compacted")? }
+    if w.version() != cursor || w.ordered(linked) != expected || expected.len() != n / 16 {
+        fail BadState {}
+    }
+    for i in 0..n {
+        if i % 16 == 0 {
+            let .Some(words) = w.get_words(ids[i], value) else { fail BadState {} }
+            assert words[0] == i && words[7] == 7
+            assert w.has(ids[i], extra) == (i % 3 != 0)
+        } else {
+            let .Some(e) = w.spawn_in(layouts[i % 64], [i, 1, 2, 3, 4, 5, 6, 7]) else { fail BadState {} }
+            assert !w.alive(ids[i])
+            assert w.link(e, owner, root)
+            if i % 3 != 0 { assert w.set_words(e, extra, [i, 42]) }
+        }
+    }
+    if w.count(linked) != n || w.remaining() != 0 { fail BadState {} }
+    if print { report(w, "refilled")? }
+}
+
+pub fn main() fails { BadState, std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out("stage,live,slots,tables,empty,columns,words,word_capacity,pages,spares,pairs,edge_slots\n")?
+        run(131072, true)?
+    }
+}
+
+test "trim, compact and refill preserve layouts, membership and query order" {
+    provide { std.sys.Stdio.Null } { run(4096, false)? }
+}

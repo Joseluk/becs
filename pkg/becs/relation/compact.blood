@@ -1,0 +1,55 @@
+namespace becs
+
+priv fn reset_empty_graph(mut g: Graph) {
+    let kinds = std.mem.replace(mut g.kinds, [])
+    g = new_graph()
+    g.kinds = move kinds
+}
+
+priv fn relocated(edges: Vec<Edge>, positions: Map<Pair, u64>, id: u64) -> u64 {
+    if id == 0 { return 0 }
+    positions.get_cloned(edges[id - 1].pair) ?? 0
+}
+
+priv fn rebuild_chains(
+    chains: Map<Entity, Chain>, edges: Vec<Edge>, positions: Map<Pair, u64>
+) -> Map<Entity, Chain> {
+    let updated = Map.with_capacity<Entity, Chain>(chains.len())
+    for entity in chains.keys_view() {
+        let chain = chains.get_cloned(entity) ?? Chain {}
+        chain.first = relocated(edges, positions, chain.first)
+        chain.last = relocated(edges, positions, chain.last)
+        updated.insert(entity, chain)
+    }
+    move updated
+}
+
+// Re-inserting live edges in physical order would change both adjacency
+// orders after reuse. Remap links explicitly, including self-links and heads.
+priv fn compact_graph(mut g: Graph) {
+    let live = g.lookup.len()
+    if live == 0 { return }
+    let ids = g.lookup.values_view().to_vec()
+    ids.sort_u64()
+    let positions = Map.with_capacity<Pair, u64>(live)
+    for i in 0..live { positions.insert(g.edges[ids[i] - 1].pair, i + 1) }
+    let edges = Vec.with_capacity<Edge>(live)
+    let by_source = Map.with_capacity<Subject, Entity>(g.exclusive.len())
+    for id in ids {
+        let e = g.edges[id - 1]
+        e.prev_out = relocated(g.edges, positions, e.prev_out)
+        e.next_out = relocated(g.edges, positions, e.next_out)
+        e.prev_in = relocated(g.edges, positions, e.prev_in)
+        e.next_in = relocated(g.edges, positions, e.next_in)
+        edges.push(e)
+        if e.pair.relation.kind != .Many {
+            by_source.insert(Subject { source: e.pair.source, relation: e.pair.relation }, e.pair.target)
+        }
+    }
+    g.outgoing = rebuild_chains(g.outgoing, g.edges, positions)
+    g.incoming = rebuild_chains(g.incoming, g.edges, positions)
+    g.exclusive = move by_source
+    g.lookup = move positions
+    g.edges = move edges
+    g.free = 0
+}

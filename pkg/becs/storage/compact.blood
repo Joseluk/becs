@@ -1,0 +1,69 @@
+namespace becs
+
+priv fn fit_buffer<T: Copy>(mut values: Vec<T>) {
+    if values.len() == values.cap() { return }
+    let next = Vec.with_capacity<T>(values.len())
+    next.append_copy(values)
+    values = move next
+}
+
+priv fn fit_column(mut col: Column) {
+    fit_buffer(mut col.data)
+    fit_buffer(mut col.changes)
+    fit_buffer(mut col.blocks)
+}
+
+priv fn drop_empty_table(mut t: Table) {
+    // Signatures and table IDs stay valid. A prepared layout can fill the
+    // table later without changing its position in any existing query.
+    t.entities = []
+    t.entered = []
+    t.columns = []
+    t.edges = Map.new()
+}
+
+/// Release buffers belonging to empty tables and pools. Occupied rows stay
+/// in place. Drop spare index pages even for populated sparse components.
+pub fn World.trim_empty(mut w: World) {
+    for t in mut w.tables {
+        if t.entities.is_empty() { drop_empty_table(mut t) }
+    }
+    for p in mut w.pools {
+        if p.entities.is_empty() {
+            p = new_sparse(p.column.key)
+        } else {
+            p.spare = []
+        }
+    }
+    if w.graph.lookup.len() == 0 { reset_empty_graph(mut w.graph) }
+}
+
+/// Reclaim slack at a phase boundary. This can temporarily hold old and new
+/// buffers. It never renumbers entities, relationships, layouts or queries.
+pub fn World.compact(mut w: World) {
+    w.trim_empty()
+    fit_buffer(mut w.slots)
+    fit_buffer(mut w.components)
+    for t in mut w.tables {
+        if t.entities.is_empty() { continue }
+        t.edges = Map.new()
+        fit_buffer(mut t.entities)
+        fit_buffer(mut t.entered)
+        for col in mut t.columns { fit_column(mut col) }
+    }
+    for p in mut w.pools {
+        if p.entities.is_empty() { continue }
+        fit_buffer(mut p.entities)
+        fit_buffer(mut p.links)
+        fit_column(mut p.column)
+        if p.pages.capacity() > p.pages.len() * 2 {
+            let pages = Map.with_capacity<u64, Page>(p.pages.len())
+            let old = std.mem.replace(mut p.pages, move pages)
+            for pair in move old.into_entries() {
+                let (index, page) = move pair
+                p.pages.insert(index, move page)
+            }
+        }
+    }
+    compact_graph(mut w.graph)
+}

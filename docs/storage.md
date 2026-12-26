@@ -89,7 +89,8 @@ Choose tables for repeated scans and sparse storage for independent flags or rar
 values. Every distinct table signature encountered is retained for reuse. Many
 independent flags can create exponentially many combinations, even if few entities
 are alive at once. Each sparse pool retains its packed capacity and at most
-one empty index page for reuse.
+one empty index page for reuse. Use [storage inspection and compaction](memory.md)
+to measure and reclaim slack without invalidating layouts.
 Removing a row moves the last row into its place. Keep handles across edits and
 borrow slices only for the current operation.
 

@@ -1,0 +1,54 @@
+namespace becs
+
+priv fn compare_adjacency(a: World, b: World, ids: Vec<Entity>, r: Relation) {
+    for e in ids {
+        let a_out = Vec.new<Entity>()
+        let b_out = Vec.new<Entity>()
+        let a_in = Vec.new<Entity>()
+        let b_in = Vec.new<Entity>()
+        a.each_target(e, r) { other => a_out.push(other) }
+        b.each_target(e, r) { other => b_out.push(other) }
+        a.each_source(r, e) { other => a_in.push(other) }
+        b.each_source(r, e) { other => b_in.push(other) }
+        assert a_out == b_out && a_in == b_in
+        assert a.in_degree(e) == b.in_degree(e) && a.out_degree(e) == b.out_degree(e)
+        assert a.target(e, r) == b.target(e, r)
+    }
+    assert a.pair_count() == b.pair_count()
+}
+
+test "edge compaction preserves adjacency order through holes, self-links and reparenting" (seed: u64) {
+    let w = World.new()
+    let r = w.relation(.Many)
+    let parent = w.relation(.Tree)
+    let ids = Vec.with_capacity<Entity>(65)
+    let state = seed
+    for _ in 0..65 { ids.push(spawn_one(mut w)) }
+    for i in 0..ids.len() {
+        assert w.link(ids[i], r, ids[i])
+        if i > 0 { assert w.link(ids[i], parent, ids[0]) }
+        for j in 0..ids.len() {
+            if (i + j) % 4 == 0 { assert w.link(ids[i], r, ids[j]) }
+        }
+    }
+    for _ in 0..512 {
+        let a = draw(mut state, ids.len())
+        let b = draw(mut state, ids.len())
+        let _ = w.unlink(ids[a], r, ids[b])
+        if a % 4 == 0 { assert w.link(ids[b], r, ids[a]) }
+    }
+    for i in 1..25 { assert w.despawn(ids[i]) }
+    let before = w.snapshot().into_world()
+    assert w.stats().edge_slots > w.pair_count()
+    w.compact()
+    assert w.stats().edge_slots == w.pair_count()
+    compare_adjacency(w, before, ids, r)
+    compare_adjacency(w, before, ids, parent)
+    for i in 25..40 {
+        assert w.link(ids[i], parent, ids[40]) && before.link(ids[i], parent, ids[40])
+        assert w.link(ids[41], r, ids[i]) && before.link(ids[41], r, ids[i])
+    }
+    assert w.despawn_tree(ids[40], parent) == before.despawn_tree(ids[40], parent)
+    compare_adjacency(w, before, ids, r)
+    compare_adjacency(w, before, ids, parent)
+}

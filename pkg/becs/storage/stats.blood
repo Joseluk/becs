@@ -1,0 +1,70 @@
+namespace becs
+
+/// Element counts, including spare capacity. Words are u64 values. Tags have
+/// no payload words but count as records and carry change stamps.
+@derive(Copy, Eq, Show)
+pub struct ColumnStats {
+    pub rows: u64 = 0
+    pub row_capacity: u64 = 0
+    pub records: u64 = 0
+    pub stamp_capacity: u64 = 0
+    pub words: u64 = 0
+    pub word_capacity: u64 = 0
+    pub version_blocks: u64 = 0
+}
+
+/// A structural census. Counters describe the ECS containers, excluding host
+/// allocator metadata, threads, external data and any independent snapshots.
+@derive(Eq, Show)
+pub struct WorldStats {
+    pub live: u64
+    pub issued: u64
+    pub retired: u64
+    pub components: u64
+    pub tables: u64
+    pub empty_tables: u64 = 0
+    pub table_columns: u64 = 0
+    pub transitions: u64 = 0
+    pub pools: u64
+    pub index_pages: u64 = 0
+    pub spare_pages: u64 = 0
+    pub pairs: u64
+    pub edge_slots: u64
+    pub queries: u64
+    pub dense: ColumnStats
+    pub sparse: ColumnStats
+}
+
+priv fn count_column(mut stats: ColumnStats, col: Column) {
+    stats.records += col.changes.len()
+    stats.stamp_capacity += col.changes.cap()
+    stats.words += col.data.len()
+    stats.word_capacity += col.data.cap()
+    stats.version_blocks += col.blocks.len()
+}
+
+/// Walk tables, columns and sparse pool headers without scanning individual rows.
+pub fn World.stats(w: World) -> WorldStats {
+    let report = WorldStats {
+        live: w.count, issued: w.slots.len(), retired: w.retired, components: w.components.len()
+        tables: w.tables.len(), pools: w.pools.len(), queries: w.queries.len()
+        pairs: w.pair_count(), edge_slots: w.graph.edges.len()
+        dense: ColumnStats {}, sparse: ColumnStats {}
+    }
+    for t in w.tables {
+        if t.entities.is_empty() { report.empty_tables += 1 }
+        report.table_columns += t.columns.len()
+        report.transitions += t.edges.len()
+        report.dense.rows += t.entities.len()
+        report.dense.row_capacity += t.entities.cap()
+        for col in t.columns { count_column(mut report.dense, col) }
+    }
+    for p in w.pools {
+        report.index_pages += p.pages.len()
+        if !p.spare.is_empty() { report.spare_pages += 1 }
+        report.sparse.rows += p.entities.len()
+        report.sparse.row_capacity += p.entities.cap()
+        count_column(mut report.sparse, p.column)
+    }
+    move report
+}

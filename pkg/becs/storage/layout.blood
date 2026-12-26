@@ -84,6 +84,7 @@ pub fn World.spawn_batch_into(
     if count > w.remaining() { return false }
     let table = layout.table
     if count != 0 {
+        prepare_columns(mut w.tables[table])
         ids.reserve(count)
         w.tables[table].entities.reserve(count)
         w.tables[table].entered.reserve(count)

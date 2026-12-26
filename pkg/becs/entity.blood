@@ -90,6 +90,7 @@ priv fn allocate(mut w: World, table: u64) -> Option<Entity> {
     }
     let i = index.to_u64() - 1
     let e = Entity { slot: index, version: w.slots[i].generation }
+    if w.tables[table].entities.is_empty() { prepare_columns(mut w.tables[table]) }
     w.slots[i].row = w.tables[table].entities.len().to_u32()
     push_entity(mut w, table, e)
     w.count += 1

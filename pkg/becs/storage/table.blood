@@ -16,6 +16,13 @@ priv fn new_table(move signature: Vec<Component>) -> Table {
     Table { signature: move signature, entities: [], entered: [], columns: move columns, edges: Map.new() }
 }
 
+// Only an empty table can have released its column descriptors.
+priv fn prepare_columns(mut t: Table) {
+    if !t.columns.is_empty() || t.signature.is_empty() { return }
+    t.columns.reserve(t.signature.len())
+    for c in t.signature { t.columns.push(new_column(c)) }
+}
+
 // A dense update can mark the entire column once. A later arrival must not
 // inherit that write, even if its own stamp is older. Share one arrival
 // version across all columns of a row and resolve the stamp on read or move.
@@ -94,6 +101,7 @@ priv fn migrate(mut w: World, e: Entity, key: Component, words: [u64], version: 
     let source = slot.table
     let row = slot.row.to_u64()
     let dest = transition(mut w, source, key)
+    if w.tables[dest].columns.is_empty() { prepare_columns(mut w.tables[dest]) }
     // Lend the source and own the destination. No raw pointers or cloned rows.
     let columns = std.mem.replace(mut w.tables[dest].columns, [])
     let i = 0u64

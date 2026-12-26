@@ -1,0 +1,144 @@
+namespace becs
+
+priv fn batch_order(w: World, q: Query) -> Vec<Entity> {
+    let ids = Vec.new<Entity>()
+    w.each(q, 9) { b =>
+        for e in b.entities() { ids.push(e) }
+    }
+    move ids
+}
+
+priv fn pool_order(w: World, q: Query, key: Component) -> Vec<Entity> {
+    let ids = Vec.new<Entity>()
+    w.each_sparse(q, key, 9) { members, _ =>
+        for e in members { ids.push(e) }
+    }
+    move ids
+}
+
+test "trim releases empty storage and prepared layouts, prefabs and migrations can refill it" {
+    let w = World.with_limit(32)
+    let x = w.register(.Table)
+    let y = w.register(.Table)
+    let rare = w.register(.Sparse)
+    let r = w.relation(.Many)
+    let q = w.query(Filter.new().with(x))
+    let .Some(layout) = w.layout([x, y]) else {
+        assert false
+        return
+    }
+    let .Some(ids) = w.spawn_batch(layout, [2, 4, 6, 8]) else {
+        assert false
+        return
+    }
+    assert w.set(ids[0], rare, 1)
+    assert w.link(ids[0], r, ids[1])
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    assert w.set(template, x, 12)
+    let tables = w.stats().tables
+    w.clear()
+    let before = w.stats()
+    assert before.empty_tables == tables && before.live == 0
+    assert before.dense.word_capacity > 0 && before.sparse.word_capacity > 0
+    w.trim_empty()
+    let after = w.stats()
+    assert after.tables == tables && after.table_columns == 0
+    assert after.dense.word_capacity == 0 && after.sparse.word_capacity == 0
+    assert after.edge_slots == 0 && after.queries == 1 && after.spare_pages == 0
+    assert w.count(q) == 0
+    let .Some(next) = w.spawn_batch(layout, [7, 9, 8, 10]) else {
+        assert false
+        return
+    }
+    assert w.get(next[1], y) == .Some(10) && !w.alive(ids[0])
+    assert w.link(next[0], r, next[1])
+    assert w.remove(next[0], y)
+    assert w.set(next[0], y, 15) && w.count(q) == 2
+    let .Some(fresh) = w.prefab() else {
+        assert false
+        return
+    }
+    assert w.set(fresh, x, 12)
+    let .Some(instance) = w.instantiate(fresh) else {
+        assert false
+        return
+    }
+    assert w.get(instance, x) == .Some(12)
+    assert w.set(instance, rare, 22)
+    assert w.count(q) == 3 && w.stats().queries == 1
+    check_rows(w)
+}
+
+test "compact preserves ordered and packed results, stamps, slots and query plans" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    let tag = w.register_words(.Table, 0)
+    let all = w.query(Filter.new())
+    let ids = Vec.with_capacity<Entity>(8193)
+    for i in 0u64..8193 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.set(e, x, i) && w.set(e, y, i * 2)
+        if i % 2 == 0 { assert w.add(e, tag) }
+    }
+    let mark = w.version()
+    assert w.update(all, x, 64) { _, mut words => for v in mut words { v += 2 } } == ids.len()
+    let changed = w.query(Filter.new().changed(x, mark))
+    for i in 0..ids.len() {
+        if i % 8 != 0 { assert w.despawn(ids[i]) }
+    }
+    assert w.set(ids[8], x, 900)
+    let original = w.snapshot().into_world()
+    let before = w.stats()
+    w.compact()
+    let after = w.stats()
+    assert after.live == 1025 && after.live == original.len()
+    assert before.issued == after.issued && after.issued == 8193
+    assert before.dense.words == after.dense.words && after.dense.words == 1025
+    assert before.sparse.words == after.sparse.words && after.sparse.words == 1025
+    assert after.dense.word_capacity < before.dense.word_capacity
+    assert after.sparse.word_capacity < before.sparse.word_capacity
+    assert after.dense.stamp_capacity < before.dense.stamp_capacity
+    assert after.transitions == 0 && after.tables == before.tables
+    assert w.version() == original.version()
+    assert batch_order(w, changed) == batch_order(original, changed)
+    assert pool_order(w, all, y) == pool_order(original, all, y)
+    assert w.ordered(changed) == original.ordered(changed)
+    for e in ids {
+        assert w.alive(e) == original.alive(e)
+        assert w.get(e, x) == original.get(e, x) && w.get(e, y) == original.get(e, y)
+        assert w.change_of(e, x) == original.change_of(e, x)
+        assert w.change_of(e, y) == original.change_of(e, y)
+    }
+    for i in 0u64..513 {
+        let a = spawn_one(mut w)
+        let b = spawn_one(mut original)
+        assert a == b
+        assert w.set(a, x, i) && original.set(b, x, i)
+        assert w.set(a, y, i) && original.set(b, y, i)
+    }
+    assert batch_order(w, changed) == batch_order(original, changed)
+    assert pool_order(w, all, y) == pool_order(original, all, y)
+    w.compact()
+    check_rows(w)
+}
+
+test "compaction restores neither retired slots nor released query handles" {
+    let w = World.with_limit(2)
+    let q = w.query(Filter.new())
+    let e = spawn_one(mut w)
+    w.slots[0].generation = std.u32.MAX
+    let last = Entity { slot: e.index(), version: std.u32.MAX }
+    assert w.despawn(last) && w.release_query(q)
+    w.compact()
+    let stats = w.stats()
+    assert stats.issued == 1 && stats.retired == 1 && stats.live == 0
+    let active = w.query(Filter.new())
+    let next = spawn_one(mut w)
+    assert next.index() != last.index() && w.spawn().is_none()
+    assert w.count(active) == 1 && w.count(q) == 0
+}
