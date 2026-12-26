@@ -6,6 +6,8 @@ priv enum Condition {
     Absent(Component)
     Added { key: Component, since: u64 }
     Changed { key: Component, since: u64 }
+    Linked { relation: Relation, target: Entity }
+    Related(Relation)
 }
 
 /// A conjunction of component terms. Empty filters match every ordinary entity.
@@ -41,6 +43,18 @@ pub fn Filter.changed(move f: Filter, c: Component, since: u64) -> Filter {
     move f
 }
 
+/// Require a link to this exact generation of the target.
+pub fn Filter.pair(move f: Filter, relation: Relation, target: Entity) -> Filter {
+    f.rows.push(.Linked { relation, target })
+    move f
+}
+
+/// Require any target. A source with several targets still appears only once.
+pub fn Filter.related(move f: Filter, relation: Relation) -> Filter {
+    f.rows.push(.Related(relation))
+    move f
+}
+
 priv fn matches_table(f: Filter, t: Table) -> bool {
     for c in f.required {
         if column_index(t, c).is_none() { return false }
@@ -67,11 +81,15 @@ priv fn newer(stamp: u64, since: u64) -> bool {
     stamp > since || stamp == std.u64.MAX
 }
 
-priv fn matches_row(f: Filter, t: Table, pools: Vec<Sparse>, row: u64) -> bool {
+priv fn matches_row(f: Filter, t: Table, pools: Vec<Sparse>, graph: Graph, row: u64) -> bool {
     for term in f.rows {
         let ok = match term {
             .Present(c) => find_change(t, pools, row, c).is_some(),
             .Absent(c) => find_change(t, pools, row, c).is_none(),
+            .Linked { relation, target } => {
+                graph.lookup.contains(Pair { source: t.entities[row], relation, target })
+            },
+            .Related(r) => has_target(graph, t.entities[row], r),
             .Added { key, since } => {
                 let .Some(change) = find_change(t, pools, row, key) else { return false }
                 newer(change.added, since)

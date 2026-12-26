@@ -1,0 +1,99 @@
+namespace becs
+
+/// Many allows several targets. Exclusive replaces the current target.
+/// Tree adds a cycle check. Tree edges point from child to parent.
+@derive(Copy, Eq, Hash, Show)
+pub enum RelationKind { Many, Exclusive, Tree }
+
+/// A world-local relationship key. Two relations of the same kind are distinct.
+@derive(Copy, Eq, Hash, Show)
+pub struct Relation {
+    priv id: u64
+    priv kind: RelationKind
+}
+
+pub fn World.relation(mut w: World, kind: RelationKind) -> Relation {
+    let id = w.graph.kinds.len()
+    w.graph.kinds.push(kind)
+    Relation { id, kind }
+}
+
+pub fn Relation.kind(r: Relation) -> RelationKind { r.kind }
+
+pub fn World.pair_count(w: World) -> u64 { w.graph.lookup.len() }
+
+/// Insert an edge once. Validate the replacement before changing an exclusive edge.
+pub fn World.link(mut w: World, source: Entity, relation: Relation, target: Entity) -> bool {
+    if !w.alive(source) || !w.alive(target) || !registered(w.graph, relation) { return false }
+    let pair = Pair { source, relation, target }
+    if w.graph.lookup.contains(pair) { return true }
+    if relation.kind == .Tree && forms_cycle(w.graph, source, relation, target) { return false }
+    if relation.kind != .Many {
+        if w.graph.exclusive.get_cloned(Subject { source, relation }) is .Some(old) {
+            remove_pair(mut w.graph, Pair { source, relation, target: old })
+        }
+    }
+    insert_pair(mut w.graph, pair)
+    true
+}
+
+pub fn World.unlink(mut w: World, source: Entity, relation: Relation, target: Entity) -> bool {
+    if !w.alive(source) || !w.alive(target) { return false }
+    remove_pair(mut w.graph, Pair { source, relation, target })
+}
+
+pub fn World.has_pair(w: World, source: Entity, relation: Relation, target: Entity) -> bool {
+    w.graph.lookup.contains(Pair { source, relation, target })
+}
+
+/// Read a single target for an exclusive or tree relation. Many has no unique target.
+pub fn World.target(w: World, source: Entity, relation: Relation) -> Option<Entity> {
+    w.graph.exclusive.get_cloned(Subject { source, relation })
+}
+
+/// Visit matching targets once each, in insertion order, without allocating a list.
+pub fn World.each_target(w: World, source: Entity, relation: Relation, visit: Entity -> ()) -> u64 {
+    let .Some(chain) = w.graph.outgoing.get_cloned(source) else { return 0 }
+    let id = chain.first
+    let count = 0u64
+    while id != 0 {
+        let edge = w.graph.edges[id - 1]
+        if edge.pair.relation == relation {
+            visit(edge.pair.target)
+            count += 1
+        }
+        id = edge.next_out
+    }
+    count
+}
+
+/// Visit the reverse links in insertion order.
+pub fn World.each_source(w: World, relation: Relation, target: Entity, visit: Entity -> ()) -> u64 {
+    let .Some(chain) = w.graph.incoming.get_cloned(target) else { return 0 }
+    let id = chain.first
+    let count = 0u64
+    while id != 0 {
+        let edge = w.graph.edges[id - 1]
+        if edge.pair.relation == relation {
+            visit(edge.pair.source)
+            count += 1
+        }
+        id = edge.next_in
+    }
+    count
+}
+
+/// Explicit cascading removal. Normal despawn only detaches surviving neighbors.
+/// Breadth-first traversal avoids depending on the host's call stack depth.
+pub fn World.despawn_tree(mut w: World, root: Entity, relation: Relation) -> u64 {
+    if !w.alive(root) || relation.kind != .Tree || !registered(w.graph, relation) { return 0 }
+    let queue: Vec<Entity> = [root]
+    let i = 0u64
+    while i < queue.len() {
+        let e = queue[i]
+        w.each_source(relation, e) { child => queue.push(child) }
+        w.despawn(e)
+        i += 1
+    }
+    i
+}

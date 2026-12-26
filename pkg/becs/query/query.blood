@@ -36,6 +36,8 @@ pub fn World.since(mut w: World, q: Query, cursor: u64) -> bool {
             .Changed { key, .. } => .Changed { key, since: cursor },
             .Present(c) => .Present(c),
             .Absent(c) => .Absent(c),
+            .Linked { relation, target } => .Linked { relation, target },
+            .Related(r) => .Related(r),
         }
     }
     true
@@ -57,18 +59,18 @@ priv struct Span {
 // A table-only plan takes the fast path without a branch per entity.
 // Row terms split a batch into contiguous runs rather than copying a gather.
 priv fn next_span(
-    f: Filter, t: Table, pools: Vec<Sparse>, start: u64, size: u64
+    f: Filter, t: Table, pools: Vec<Sparse>, graph: Graph, start: u64, size: u64
 ) -> Option<Span> {
     let n = t.entities.len()
     let lo = start
     if !f.rows.is_empty() {
-        while lo < n && !matches_row(f, t, pools, lo) { lo += 1 }
+        while lo < n && !matches_row(f, t, pools, graph, lo) { lo += 1 }
     }
     if lo >= n { return .None }
     let limit = lo + std.num.min(size, n - lo)
     if f.rows.is_empty() { return .Some(Span { start: lo, end: limit }) }
     let hi = lo + 1
-    while hi < limit && matches_row(f, t, pools, hi) { hi += 1 }
+    while hi < limit && matches_row(f, t, pools, graph, hi) { hi += 1 }
     .Some(Span { start: lo, end: hi })
 }
 
@@ -81,7 +83,7 @@ pub fn World.count(w: World, q: Query) -> u64 {
             n += t.entities.len()
         } else {
             for row in 0..t.entities.len() {
-                if matches_row(plan.filter, t, w.pools, row) { n += 1 }
+                if matches_row(plan.filter, t, w.pools, w.graph, row) { n += 1 }
             }
         }
     }

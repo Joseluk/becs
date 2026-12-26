@@ -1,0 +1,185 @@
+namespace becs
+
+test "many preserves adjacency order across middle removal, slot reuse and self links" {
+    let w = World.new()
+    let r = w.relation(.Many)
+    let other = w.relation(.Many)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    assert w.link(a, r, b) && w.link(a, r, c) && w.link(a, r, d)
+    assert w.link(a, other, c) && w.link(d, r, c) && w.link(a, r, a)
+    assert w.link(a, r, b) && w.pair_count() == 6
+    assert w.target(a, r).is_none()
+    assert w.unlink(a, r, c)
+    assert !w.unlink(a, r, c) && w.has_pair(a, other, c)
+    assert w.link(a, r, c)
+    let out = Vec.new<Entity>()
+    assert w.each_target(a, r) { e => out.push(e) } == 4
+    assert out[0] == b && out[1] == d && out[2] == a && out[3] == c
+    let incoming = Vec.new<Entity>()
+    assert w.each_source(r, c) { e => incoming.push(e) } == 2
+    assert incoming[0] == d && incoming[1] == a
+    assert w.despawn(a)
+    assert w.pair_count() == 1 && w.has_pair(d, r, c)
+    let next = spawn_one(mut w)
+    assert next.index() == a.index() && !w.has_pair(next, r, b)
+    assert w.each_target(a, r) { _ => assert false } == 0
+    assert !w.link(a, r, d) && !w.link(d, r, a)
+    assert !w.unlink(a, r, b)
+    assert w.despawn(c) && w.pair_count() == 0
+}
+
+test "exclusive replacements are atomic and preserve other relations" {
+    let w = World.new()
+    let owns = w.relation(.Exclusive)
+    let looks = w.relation(.Exclusive)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    assert w.link(a, owns, b) && w.link(a, looks, b)
+    assert w.link(a, owns, c)
+    assert !w.has_pair(a, owns, b) && w.has_pair(a, looks, b)
+    assert w.target(a, owns) == .Some(c)
+    assert w.despawn(b)
+    assert !w.link(a, owns, b)
+    assert w.target(a, owns) == .Some(c)
+    assert w.target(a, looks).is_none()
+    assert w.link(a, owns, a)
+    assert w.pair_count() == 1 && w.target(a, owns) == .Some(a)
+    assert w.despawn(a) && w.pair_count() == 0
+}
+
+test "tree rejects cycles before reparenting and cascades only when requested" {
+    let w = World.new()
+    let parent = w.relation(.Tree)
+    let other = w.relation(.Tree)
+    let watched = w.relation(.Many)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    let outsider = spawn_one(mut w)
+    assert w.link(b, parent, a) && w.link(c, parent, b) && w.link(d, parent, c)
+    assert !w.link(a, parent, a) && !w.link(b, parent, d)
+    assert w.target(b, parent) == .Some(a)
+    assert w.link(outsider, other, d) && w.link(outsider, watched, c)
+    assert w.despawn(a)
+    assert w.alive(b) && w.target(b, parent).is_none()
+    assert w.despawn_tree(b, watched) == 0
+    assert w.despawn_tree(b, parent) == 3
+    assert w.despawn_tree(b, parent) == 0
+    assert w.alive(outsider) && w.len() == 1 && w.pair_count() == 0
+}
+
+test "tree cleanup is iterative on deep hierarchies" {
+    let w = World.new()
+    let parent = w.relation(.Tree)
+    let root = spawn_one(mut w)
+    let previous = root
+    for _ in 0..8192 {
+        let next = spawn_one(mut w)
+        assert w.link(next, parent, previous)
+        previous = next
+    }
+    assert !w.link(root, parent, previous)
+    assert w.despawn_tree(root, parent) == 8193
+    assert w.is_empty() && w.pair_count() == 0
+}
+
+test "pair queries match exact target generations and never multiply a source" {
+    let w = World.new()
+    let r = w.relation(.Many)
+    let x = w.register(.Table)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let q = w.query(Filter.new().pair(r, b).with(x))
+    let any = w.query(Filter.new().related(r))
+    assert w.count(q) == 0
+    assert w.set(a, x, 3) && w.set(c, x, 5)
+    assert w.link(a, r, b) && w.link(a, r, c) && w.link(c, r, b)
+    assert w.count(q) == 2 && w.count(any) == 2 && w.pair_count() == 3
+    assert w.since(q, 9)
+    assert w.update(q, x, 4) { _, mut words =>
+        for v in mut words { v += 1 }
+    } == 2
+    assert w.get(a, x) == .Some(4) && w.get(c, x) == .Some(6)
+    assert w.despawn(b)
+    let next = spawn_one(mut w)
+    assert w.link(c, r, next) && w.link(a, r, next)
+    assert w.count(q) == 0 && w.count(any) == 2
+    let next_query = w.query(Filter.new().pair(r, next))
+    assert w.count(next_query) == 2
+}
+
+test "many and exclusive edges agree with an adjacency matrix" (seed: u64) {
+    let state = seed
+    for kind in [RelationKind.Many, RelationKind.Exclusive] {
+        let w = World.new()
+        let r = w.relation(kind)
+        let n = 17u64
+        let ids = Vec.with_capacity<Entity>(n)
+        for _ in 0..n { ids.push(spawn_one(mut w)) }
+        let matrix = Vec.filled(n * n, 0u64)
+        for step in 1u64..=2048 {
+            let i = draw(mut state, n)
+            let j = draw(mut state, n)
+            let source = ids[i]
+            let target = ids[j]
+            let op = draw(mut state, 10)
+            let at = i * n + j
+            if op == 0 {
+                assert w.despawn(source)
+                ids[i] = spawn_one(mut w)
+                for k in 0..n {
+                    matrix[i * n + k] = 0
+                    matrix[k * n + i] = 0
+                }
+                assert !w.link(source, r, target)
+            } else if op <= 3 {
+                assert w.unlink(source, r, target) == (matrix[at] != 0)
+                matrix[at] = 0
+            } else {
+                assert w.link(source, r, target)
+                if matrix[at] == 0 {
+                    if kind == .Exclusive {
+                        for k in 0..n { matrix[i * n + k] = 0 }
+                    }
+                    matrix[at] = step
+                }
+            }
+            if step % 64 == 0 {
+                let total = 0u64
+                for a in 0..n {
+                    let last = 0u64
+                    let forward = w.each_target(ids[a], r) { e =>
+                        let stamp = matrix[a * n + e.index().to_u64() - 1]
+                        assert w.alive(e) && stamp > last
+                        last = stamp
+                    }
+                    let expected = 0u64
+                    let reverse = 0u64
+                    for b in 0..n {
+                        let linked = matrix[a * n + b] != 0
+                        assert w.has_pair(ids[a], r, ids[b]) == linked
+                        if linked { expected += 1 }
+                        if matrix[b * n + a] != 0 { reverse += 1 }
+                    }
+                    assert forward == expected
+                    last = 0
+                    let back = w.each_source(r, ids[a]) { e =>
+                        let stamp = matrix[(e.index().to_u64() - 1) * n + a]
+                        assert w.alive(e) && stamp > last
+                        last = stamp
+                    }
+                    assert back == reverse
+                    total += forward
+                }
+                assert total == w.pair_count()
+            }
+        }
+        assert w.tables.len() == 1
+    }
+}

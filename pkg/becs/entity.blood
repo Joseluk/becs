@@ -41,6 +41,7 @@ pub struct World {
     priv pools: Vec<Sparse>
     priv change: u64
     priv queries: std.SlotMap<Plan>
+    priv graph: Graph
 }
 
 pub fn World.new() -> World { World.with_limit(std.u32.MAX) }
@@ -53,6 +54,7 @@ pub fn World.with_limit(limit: u32) -> World {
         slots: [], free: 0, limit, count: 0, retired: 0
         components: [], tables: [new_table([])], archetypes, pools: [], change: 0
         queries: std.SlotMap.new()
+        graph: new_graph()
     }
 }
 
@@ -97,6 +99,7 @@ priv fn allocate(mut w: World, table: u64) -> Option<Entity> {
 pub fn World.despawn(mut w: World, e: Entity) -> bool {
     if !w.alive(e) { return false }
     let i = e.slot.to_u64() - 1
+    detach_entity(mut w.graph, e)
     while w.slots[i].sparse != 0 {
         let pool = w.slots[i].sparse
         drop_sparse(mut w, e, pool)

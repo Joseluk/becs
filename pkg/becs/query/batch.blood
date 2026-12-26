@@ -45,7 +45,7 @@ pub fn World.each(w: World, q: Query, size: u64, visit: Batch -> ()) -> u64 {
         let t = w.tables[id]
         let row = 0u64
         while row < t.entities.len() {
-            let .Some(span) = next_span(plan.filter, t, w.pools, row, size) else { break }
+            let .Some(span) = next_span(plan.filter, t, w.pools, w.graph, row, size) else { break }
             visit(Batch { table: t, pools: w.pools, span, output: .None })
             n += span.end - span.start
             row = span.end
@@ -72,7 +72,7 @@ pub fn World.update(
         let words = std.mem.replace(mut w.tables[id].columns[i].data, [])
         let row = 0u64
         while row < w.tables[id].entities.len() {
-            let .Some(span) = next_span(plan.filter, w.tables[id], w.pools, row, size) else { break }
+            let .Some(span) = next_span(plan.filter, w.tables[id], w.pools, w.graph, row, size) else { break }
             let batch = Batch { table: w.tables[id], pools: w.pools, span, output: .Some(output) }
             visit(batch, mut words[span.start * width..span.end * width])
             if !whole {

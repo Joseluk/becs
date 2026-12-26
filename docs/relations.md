@@ -1,0 +1,52 @@
+# Relations
+
+A directed pair consists of a full source handle, a world-local relationship key
+and a full target handle. For example, link a child to its parent.
+
+```blood
+let parent = world.relation(.Tree)
+assert world.link(child, parent, root)
+assert world.target(child, parent) == .Some(root)
+let children = world.query(becs.Filter.new().pair(parent, root))
+```
+
+| Kind | Cardinality per source | Behavior |
+|---|---|---|
+| `.Many` | Zero or more | Each distinct pair appears once. Self-links are legal. |
+| `.Exclusive` | Zero or one | A new target replaces the previous target for this relation. |
+| `.Tree` | Zero or one | As above, with self-links and cycles rejected before replacement. |
+
+`link` and `unlink` return booleans. A duplicate link succeeds without moving the
+edge. Unlinking a missing pair fails. Stale endpoints cannot modify the graph.
+`has_pair(source, key, target)` queries one edge. `target(source, key)` returns
+an optional target for an exclusive or tree relation. Use `each_target(source,
+key)` or `each_source(key, target)` to iterate adjacency in insertion order.
+The callbacks borrow the world. `pair_count()` counts all live edges.
+
+Use `Filter.pair(key, target)` to require a specific target generation, or
+`Filter.related(key)` to require any target. Each source occurs at most once.
+The latter is an existential filter. Enumerate edges with `each_target` when
+the unit of work is the pair. For a known target with few incoming edges,
+`each_source` avoids a scan of all matching table rows.
+
+## Removal and costs
+
+`despawn(e)` detaches incoming and outgoing links. Neighbors survive.
+`despawn_tree(root, parent)` removes the root and all descendants reachable by
+that one tree key, breadth first, and returns their count. A stale root or a
+different relation kind returns zero. This explicit choice differs from the
+automatic cascade on [Flecs ChildOf](https://www.flecs.dev/flecs/Relationships.html).
+General tree links in becs are useful even when parent and child have separate
+owners. Reusing an entity index never restores old pairs.
+
+Flecs can store pairs in archetype signatures. Here target churn leaves the
+component tables alone. A hash lookup finds a precise pair, while two linked
+lists per connected entity keep both directions iterable. Removal visits only
+incident edges. Lists for different relationship kinds share an endpoint, so
+iteration checks each incident link in the requested direction. Tree validation
+may walk up to the depth of the proposed parent. Edge slots are reused and
+iteration order comes from links, independently of slot numbers or hash order.
+
+The [tests](../pkg/becs/relation/relation_tests.blood) compare forward and
+reverse adjacency with a matrix through additions, replacements, deletions and
+recycling. A deep chain exercises cycle checks and iterative removal.

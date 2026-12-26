@@ -23,6 +23,8 @@ Chain `with(c)`, `without(c)`, `added(c, since)` and `changed(c, since)` on
 entities. Table membership is checked when the table meets the query. Sparse
 membership and change versions are checked on each matching row. Use an
 optional column directly in the callback by leaving it out of the filter.
+Use [relation terms](relations.md) to require an exact target or any target.
+These also operate on individual rows and can split a table into shorter runs.
 
 Capture `let cursor = w.version()` before writing. The added filter checks
 insertion after that cursor. Changed also checks overwrites, even if the bits
