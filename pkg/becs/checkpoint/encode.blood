@@ -1,0 +1,114 @@
+namespace becs
+
+priv fn checkpoint_size(
+    w: World, counts: CheckpointCounts, limits: CheckpointLimits
+) -> u64 fails { CheckpointError } {
+    let budget = checkpoint_budget(limits, false, 0)?
+    let start = budget.left.max_bytes
+    charge_header(mut budget, counts, w.limit)?
+    for t in w.tables {
+        charge_signature(mut budget, t.signature.len())?
+        let words = 0u64
+        for c in t.signature { words += c.width() }
+        charge_rows(mut budget, t.entities.len(), t.signature.len(), words, false)?
+    }
+    charge_bytes(mut budget, w.pools.len(), 4)?
+    for pool in w.pools {
+        charge_pages(mut budget, pool.pages.len())?
+        charge_rows(mut budget, pool.entities.len(), 1, pool.column.key.width(), true)?
+    }
+    start - budget.left.max_bytes
+}
+
+priv fn write_checkpoint_record(mut out: std.bytes.Bytes, stamp: Change, data: [u64]) {
+    out.push_u64_le(stamp.added)
+    out.push_u64_le(stamp.written)
+    for word in data { out.push_u64_le(word) }
+}
+
+priv fn write_checkpoint_table(mut out: std.bytes.Bytes, t: Table) {
+    out.push_u32_le(t.signature.len().to_u32())
+    out.push_u32_le(t.entities.len().to_u32())
+    for c in t.signature {
+        let id = if c == prefab_tag() { std.u32.MAX } else { c.id.to_u32() }
+        out.push_u32_le(id)
+    }
+    for row in 0..t.entities.len() {
+        out.push_u32_le(t.entities[row].index())
+        for i in 0..t.columns.len() {
+            write_checkpoint_record(mut out, table_change(t, i, row), column_words(t.columns[i], row))
+        }
+    }
+}
+
+priv fn write_checkpoint_sparse(mut out: std.bytes.Bytes, w: World) fails { CheckpointError } {
+    // Pool iteration order and per-entity membership order can diverge after
+    // swap removal. Keep one permutation of component IDs per occupied slot.
+    for pool in w.pools {
+        out.push_u32_le(pool.entities.len().to_u32())
+        for row in 0..pool.entities.len() {
+            out.push_u32_le(pool.entities[row].index())
+            write_checkpoint_record(mut out, pool.column.changes[row], column_words(pool.column, row))
+        }
+    }
+    if w.pools.is_empty() { return }
+    for i in 0..w.slots.len() {
+        let e = Entity { slot: (i + 1).to_u32(), version: w.slots[i].generation }
+        let id = w.slots[i].sparse
+        while id != 0 {
+            let pool = w.pools[id - 1]
+            let .Some(row) = sparse_row(pool, e) else { fail .Malformed }
+            out.push_u32_le(pool.column.key.id.to_u32())
+            id = pool.links[row].next
+        }
+    }
+}
+
+/// Encode world data into owned little-endian bytes. The application identifies
+/// its ordered registrations and word encodings with a stable schema number.
+pub fn World.checkpoint(
+    w: World, schema: u64, limits: CheckpointLimits
+) -> Vec<u8> fails { CheckpointError } {
+    let counts = CheckpointCounts {
+        components: w.components.len(), relations: w.graph.kinds.len()
+        slots: w.slots.len(), tables: w.tables.len()
+        free: w.slots.len() - w.len() - w.retired, pairs: w.pair_count()
+    }
+    let size = checkpoint_size(w, counts, limits)?
+    let out = std.bytes.Bytes.with_capacity(size)
+    out.push_u32_le(CHECKPOINT_MAGIC)
+    out.push_u32_le(CHECKPOINT_VERSION)
+    out.push_u64_le(schema)
+    out.push_u64_le(w.version())
+    out.push_u32_le(w.limit)
+    out.push_u32_le(counts.components.to_u32())
+    out.push_u32_le(counts.relations.to_u32())
+    out.push_u32_le(counts.slots.to_u32())
+    out.push_u32_le(counts.tables.to_u32())
+    out.push_u32_le(counts.free.to_u32())
+    out.push_u32_le(counts.pairs.to_u32())
+    for c in w.components {
+        let flag = if c.pool == 0 { 0u32 } else { SPARSE_FLAG }
+        out.push_u32_le(flag | c.words.to_u32())
+    }
+    for kind in w.graph.kinds {
+        let code = match kind { .Many => 0u32, .Exclusive => 1u32, .Tree => 2u32 }
+        out.push_u32_le(code)
+    }
+    for slot in w.slots { out.push_u32_le(slot.generation) }
+    for t in w.tables { write_checkpoint_table(mut out, t) }
+    let free = w.free
+    for _ in 0..counts.free {
+        out.push_u32_le(free)
+        free = w.slots[free.to_u64() - 1].row
+    }
+    write_checkpoint_sparse(mut out, w)?
+    for id in checkpoint_edges(w)? {
+        let pair = w.graph.edges[id - 1].pair
+        out.push_u32_le(pair.source.index())
+        out.push_u32_le(pair.relation.id.to_u32())
+        out.push_u32_le(pair.target.index())
+    }
+    if out.len() != size { fail .Malformed }
+    out.into_vec()
+}

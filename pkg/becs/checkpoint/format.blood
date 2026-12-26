@@ -1,0 +1,144 @@
+namespace becs
+
+// "BECS" in little endian. There are no native-size fields, offsets or padding.
+priv const CHECKPOINT_MAGIC: u32 = 0x53434542
+priv const CHECKPOINT_VERSION: u32 = 1
+priv const CHECKPOINT_HEADER: u64 = 52
+priv const SPARSE_FLAG: u32 = 65536
+
+/// A format or budget failure never yields a partially constructed world.
+@derive(Copy, Eq, Show)
+pub enum CheckpointError {
+    BadMagic, UnsupportedVersion, WrongSchema, Limit, Truncated, Malformed, Trailing
+}
+
+/// Aggregate limits for one checkpoint. Zero permits no items of that kind.
+/// The portable format also enforces fixed ceilings. See docs/checkpoints.md.
+pub struct CheckpointLimits {
+    pub max_bytes: u64 = 16777216
+    pub max_slots: u64 = 131072
+    pub max_components: u64 = 4096
+    pub max_relations: u64 = 1024
+    pub max_tables: u64 = 2048
+    pub max_columns: u64 = 16384
+    pub max_records: u64 = 524288
+    pub max_words: u64 = 1048576
+    pub max_sparse_pages: u64 = 4096
+    pub max_pairs: u64 = 8192
+}
+
+/// Rebind a zero-based registration in the application's component schema.
+pub fn World.component_at(w: World, index: u64) -> Option<Component> {
+    w.components.get_cloned(index)
+}
+
+/// The caller supplies the word encoding. Only the width can be checked here.
+pub fn World.key_at<T: Word>(w: World, index: u64) -> Option<Key<T>> {
+    let .Some(key) = w.component_at(index) else { return .None }
+    if key.words != 1 { return .None }
+    .Some(Key { key })
+}
+
+/// Relation registrations have their own zero-based index space.
+pub fn World.relation_at(w: World, index: u64) -> Option<Relation> {
+    let .Some(kind) = w.graph.kinds.get_cloned(index) else { return .None }
+    .Some(Relation { id: index, kind })
+}
+
+@derive(Copy)
+priv struct CheckpointCounts {
+    components: u64
+    relations: u64
+    slots: u64
+    tables: u64
+    free: u64
+    pairs: u64
+}
+
+// The same size accounting runs before encoding and incrementally on decode.
+// Each section pays for itself and reserves the fixed parts of later sections.
+// Even permissive caller limits cannot lift the portable ceilings.
+priv struct CheckpointBudget {
+    left: CheckpointLimits
+    reading: bool
+}
+
+priv fn checkpoint_budget(
+    limits: CheckpointLimits, reading: bool, size: u64
+) -> CheckpointBudget fails { CheckpointError } {
+    let left = limits.clone()
+    left.max_bytes = std.num.min(left.max_bytes, 67108864)
+    left.max_slots = std.num.min(left.max_slots, 1048576)
+    left.max_components = std.num.min(left.max_components, 32768)
+    left.max_relations = std.num.min(left.max_relations, 32768)
+    left.max_tables = std.num.min(left.max_tables, 8192)
+    left.max_columns = std.num.min(left.max_columns, 131072)
+    left.max_records = std.num.min(left.max_records, 2097152)
+    left.max_words = std.num.min(left.max_words, 8388608)
+    left.max_sparse_pages = std.num.min(left.max_sparse_pages, 32768)
+    left.max_pairs = std.num.min(left.max_pairs, 65536)
+    if reading {
+        if size > left.max_bytes { fail .Limit }
+        left.max_bytes = size
+    }
+    CheckpointBudget { left: move left, reading }
+}
+
+priv fn charge_bytes(mut b: CheckpointBudget, n: u64, bytes: u64) fails { CheckpointError } {
+    if n > b.left.max_bytes / bytes {
+        if b.reading { fail .Truncated }
+        fail .Limit
+    }
+    b.left.max_bytes -= n * bytes
+}
+
+priv fn charge_header(
+    mut b: CheckpointBudget, c: CheckpointCounts, limit: u32
+) fails { CheckpointError } {
+    if c.slots > b.left.max_slots || c.components > b.left.max_components ||
+        c.relations > b.left.max_relations || c.tables > b.left.max_tables || c.pairs > b.left.max_pairs {
+        fail .Limit
+    }
+    if c.slots > limit.to_u64() || c.free > c.slots || c.tables == 0 { fail .Malformed }
+    charge_bytes(mut b, 1, CHECKPOINT_HEADER)?
+    charge_bytes(mut b, c.components, 4)?
+    charge_bytes(mut b, c.relations, 4)?
+    charge_bytes(mut b, c.slots, 4)?
+    charge_bytes(mut b, c.tables, 8)?
+    charge_bytes(mut b, c.free, 4)?
+    charge_bytes(mut b, c.pairs, 12)?
+}
+
+priv fn charge_signature(mut b: CheckpointBudget, n: u64) fails { CheckpointError } {
+    if n > b.left.max_columns { fail .Limit }
+    charge_bytes(mut b, n, 4)?
+    b.left.max_columns -= n
+}
+
+// A checked signature has at most 131072 fields of at most 65535 words.
+// Check both products by division before charging rows, including zero-width tags.
+priv fn charge_rows(
+    mut b: CheckpointBudget, n: u64, fields: u64, words: u64, sparse: bool
+) fails { CheckpointError } {
+    if fields != 0 && n > b.left.max_records / fields { fail .Limit }
+    if words != 0 && n > b.left.max_words / words { fail .Limit }
+    let overhead = if sparse { 8u64 } else { 4u64 }
+    charge_bytes(mut b, n, overhead + 16 * fields + 8 * words)?
+    b.left.max_records -= n * fields
+    b.left.max_words -= n * words
+}
+
+priv fn charge_pages(mut b: CheckpointBudget, n: u64) fails { CheckpointError } {
+    if n > b.left.max_sparse_pages { fail .Limit }
+    b.left.max_sparse_pages -= n
+}
+
+priv fn read32(mut r: std.bytes.Reader) -> u32 fails { CheckpointError } {
+    let .Some(x) = r.u32_le() else { fail .Truncated }
+    x
+}
+
+priv fn read64(mut r: std.bytes.Reader) -> u64 fails { CheckpointError } {
+    let .Some(x) = r.u64_le() else { fail .Truncated }
+    x
+}

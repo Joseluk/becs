@@ -1,0 +1,7 @@
+Package {
+    name: "checkpoint"
+    src: "."
+    deps: [Dep { name: "becs" }]
+    caps: []
+    ffi: Ffi { symbols: ["becs_checkpoint"] }
+}

@@ -1,0 +1,63 @@
+namespace becs
+
+@derive(Copy, Eq, Record)
+priv struct SavedMotion {
+    x: i32
+    y: i32
+    enabled: bool
+}
+
+test "portable checkpoint is invariant to compaction and rebuilds bounds and occupancy" {
+    let limits = CheckpointLimits {}
+    let w = World.new()
+    let x = w.record<SavedMotion>(.Table)
+    let extra = w.register(.Sparse)
+    let r = w.relation(.Many)
+    let root = spawn_one(mut w)
+    // An empty signature in each block is intentional.
+    for _ in 0..195 {
+        let c = w.register(.Table)
+        assert w.layout([x.component(), c]).is_some()
+    }
+    let ids = Vec.with_capacity<Entity>(1025)
+    for i in 0u64..1025 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert x.set(mut w, e, SavedMotion { x: i.to_i32(), y: -3, enabled: true })
+        assert w.set(e, extra, i)
+        assert w.link(e, r, root)
+    }
+    assert w.unlink(ids[0], r, root) && w.unlink(ids[4], r, root)
+    assert w.link(root, r, ids[4])
+    let all = w.query(Filter.new().with(x.component()))
+    let edited = x.update(mut w, all, 128) { _, _, mut v => v.x += 1 }
+    assert edited == 1025
+    let at = w.version()
+    assert x.set(mut w, ids[950], SavedMotion { x: -7, y: 1, enabled: false })
+    assert w.set(ids[980], extra, 5)
+    let bytes = w.checkpoint(103, limits)?
+    w.compact()
+    assert w.checkpoint(103, limits)? == bytes
+    let decoded = World.from_checkpoint(bytes, 103, limits)?
+    assert decoded.checkpoint(103, limits)? == bytes
+    assert decoded.stats().queries == 0
+    check_rows(decoded)
+    let .Some(raw) = decoded.component_at(0) else {
+        assert false
+        return
+    }
+    let .Some(key) = decoded.bind_record<SavedMotion>(raw) else {
+        assert false
+        return
+    }
+    let changed = decoded.query(Filter.new().changed(raw, at))
+    assert decoded.count(changed) == 1 && decoded.first(changed) == .Some(ids[950])
+    assert key.get(decoded, ids[950]) == x.get(w, ids[950])
+    let rare = decoded.query(Filter.new().changed(extra, at))
+    assert decoded.each_sparse(rare, extra, 2) { members, _ => assert members[0] == ids[980] } == 1
+    let sources = decoded.query(Filter.new().with(raw).pair(r, root))
+    assert decoded.in_degree(root) == 1023 && decoded.count(sources) == 1023
+    assert w.despawn(ids[13]) && decoded.despawn(ids[13])
+    assert w.spawn() == decoded.spawn()
+    assert w.checkpoint(103, limits)? == decoded.checkpoint(103, limits)?
+}

@@ -1,0 +1,113 @@
+namespace becs
+
+// The model keeps two rectangular columns and a single insertion log. It has
+// no pools, archetypes, adjacency lists or serialized data of its own.
+priv struct CheckpointModel {
+    ids: Vec<Entity>
+    values: Vec<Option<u64>>
+    changes: Vec<Option<Change>>
+    log: Vec<Pair>
+    version: u64 = 0
+}
+
+priv fn check_checkpoint_model(w: World, model: CheckpointModel, keys: [Component], r: Relation) {
+    check_rows(w)
+    assert w.len() == model.ids.len() && w.pair_count() == model.log.len()
+    assert w.version() == model.version
+    for i in 0..model.ids.len() {
+        let e = model.ids[i]
+        assert w.alive(e)
+        for k in 0..keys.len() {
+            let at = i * keys.len() + k
+            assert w.get(e, keys[k]) == model.values[at]
+            assert w.change_of(e, keys[k]) == model.changes[at]
+        }
+        let targets = Vec.new<Entity>()
+        let sources = Vec.new<Entity>()
+        for pair in model.log {
+            if pair.source == e { targets.push(pair.target) }
+            if pair.target == e { sources.push(pair.source) }
+        }
+        assert checkpoint_neighbors(w, e, r, false) == targets
+        assert checkpoint_neighbors(w, e, r, true) == sources
+    }
+}
+
+test "portable checkpoint seeded replay agrees with a flat model after every reload" (seed: u64) {
+    let n = 13u64
+    let state = seed
+    let w = World.with_limit(n.to_u32())
+    let keys: [Component; 2] = [w.register(.Table), w.register(.Sparse)]
+    let r = w.relation(.Many)
+    let model = CheckpointModel {
+        ids: [], values: Vec.filled(n * 2, .None), changes: Vec.filled(n * 2, .None), log: []
+    }
+    for _ in 0..n { model.ids.push(spawn_one(mut w)) }
+    let limits = CheckpointLimits {}
+    for step in 0u64..512 {
+        let i = draw(mut state, n)
+        let e = model.ids[i]
+        let k = draw(mut state, 2)
+        let at = i * 2 + k
+        let op = draw(mut state, 10)
+        if op == 0 {
+            assert w.despawn(e)
+            let next = Entity { slot: e.index(), version: e.generation() + 1 }
+            assert spawn_one(mut w) == next
+            model.ids[i] = next
+            for j in 0u64..2 {
+                model.values[i * 2 + j] = .None
+                model.changes[i * 2 + j] = .None
+            }
+            let keep = Vec.new<Pair>()
+            for edge in model.log {
+                if edge.source != e && edge.target != e { keep.push(edge) }
+            }
+            model.log = move keep
+        } else if op <= 3 {
+            let target = model.ids[draw(mut state, n)]
+            let pair = Pair { source: e, relation: r, target }
+            if op == 1 {
+                assert w.unlink(e, r, target) == model.log.contains(pair)
+                let keep = Vec.new<Pair>()
+                for edge in model.log { if edge != pair { keep.push(edge) } }
+                model.log = move keep
+            } else {
+                assert w.link(e, r, target)
+                if !model.log.contains(pair) { model.log.push(pair) }
+            }
+        } else if op <= 5 {
+            assert w.remove(e, keys[k]) == model.values[at].is_some()
+            model.values[at] = .None
+            model.changes[at] = .None
+        } else {
+            assert w.set(e, keys[k], step)
+            model.version += 1
+            let change = model.changes[at] ?? Change { added: model.version, written: model.version }
+            change.written = model.version
+            model.values[at] = .Some(step)
+            model.changes[at] = .Some(change)
+        }
+        if step % 32 == 31 {
+            let bytes = w.checkpoint(seed, limits)?
+            let restored = World.from_checkpoint(bytes, seed, limits)?
+            assert restored.checkpoint(seed, limits)? == bytes
+            check_checkpoint_model(restored, model, keys, r)
+            w = move restored
+        }
+    }
+}
+
+test "portable checkpoint seeded mutations fail cleanly or preserve every byte" (seed: u64) {
+    let state = seed
+    let limits = CheckpointLimits {}
+    for _ in 0..64 {
+        let bytes = checkpoint_vector()
+        let at = draw(mut state, bytes.len())
+        bytes[at] = draw(mut state, 256).to_u8()
+        if (try World.from_checkpoint(bytes, SAMPLE_SCHEMA, limits)) is .Ok(world) {
+            assert world.checkpoint(SAMPLE_SCHEMA, limits)? == bytes
+            check_rows(world)
+        }
+    }
+}

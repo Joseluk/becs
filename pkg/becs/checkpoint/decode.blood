@@ -1,0 +1,208 @@
+namespace becs
+
+priv fn read_checkpoint_schema(
+    mut w: World, mut r: std.bytes.Reader, counts: CheckpointCounts, mut budget: CheckpointBudget
+) fails { CheckpointError } {
+    for _ in 0..counts.components {
+        let bits = read32(mut r)?
+        if bits >= 2 * SPARSE_FLAG { fail .Malformed }
+        let storage = if bits >= SPARSE_FLAG { Storage.Sparse } else { Storage.Table }
+        if storage == .Sparse { charge_bytes(mut budget, 1, 4)? }
+        w.register_words(storage, bits.to_u16())
+    }
+    for _ in 0..counts.relations {
+        let kind = read32(mut r)?
+        let relation = match kind {
+            0 => RelationKind.Many,
+            1 => RelationKind.Exclusive,
+            2 => RelationKind.Tree,
+            _ => fail .Malformed,
+        }
+        w.relation(relation)
+    }
+    w.slots.reserve(counts.slots)
+    for _ in 0..counts.slots {
+        let generation = read32(mut r)?
+        if generation == 0 { fail .Malformed }
+        // Unclaimed slots are distinct from both live rows and free links.
+        w.slots.push(Slot { generation, table: VACANT, row: std.u32.MAX })
+    }
+}
+
+// References on the wire identify a slot in this checkpoint. The generation
+// has a single source of truth, so no reference can name a different lifetime.
+priv fn checkpoint_entity(w: World, index: u32) -> Entity fails { CheckpointError } {
+    if index == 0 || index.to_u64() > w.slots.len() { fail .Malformed }
+    let slot = w.slots[index.to_u64() - 1]
+    if slot.table == VACANT { fail .Malformed }
+    Entity { slot: index, version: slot.generation }
+}
+
+priv fn read_checkpoint_record(
+    mut col: Column, mut r: std.bytes.Reader, version: u64, mut scratch: Vec<u64>
+) fails { CheckpointError } {
+    let added = read64(mut r)?
+    let written = read64(mut r)?
+    if written < added || written > version { fail .Malformed }
+    if col.key == prefab_tag() {
+        // The private marker is created at the current cursor, possibly zero.
+        if written != added { fail .Malformed }
+    } else if added == 0 { fail .Malformed }
+    scratch.clear()
+    for _ in 0..col.key.width() { scratch.push(read64(mut r)?) }
+    append_words(mut col, scratch, Change { added, written })
+}
+
+priv fn read_checkpoint_table(
+    mut w: World, mut r: std.bytes.Reader, mut budget: CheckpointBudget,
+    table: u64, mut scratch: Vec<u64>
+) fails { CheckpointError } {
+    let n = read32(mut r)?.to_u64()
+    let rows = read32(mut r)?.to_u64()
+    charge_signature(mut budget, n)?
+    if (table == 0) != (n == 0) || n > w.components.len() + 1 { fail .Malformed }
+    if rows > w.slots.len() - w.count { fail .Malformed }
+    let keys = Vec.with_capacity<Component>(n)
+    let words = 0u64
+    for i in 0..n {
+        let id = read32(mut r)?
+        let c = if id == std.u32.MAX {
+            prefab_tag()
+        } else {
+            let .Some(key) = w.component_at(id.to_u64()) else { fail .Malformed }
+            key
+        }
+        if c.pool != 0 || (i != 0 && c.id <= keys[i - 1].id) { fail .Malformed }
+        words += c.width()
+        keys.push(c)
+    }
+    charge_rows(mut budget, rows, n, words, false)?
+    if intern_table(mut w, move keys) != table { fail .Malformed }
+    let version = w.version()
+    for row in 0..rows {
+        let index = read32(mut r)?
+        if index == 0 || index.to_u64() > w.slots.len() { fail .Malformed }
+        let i = index.to_u64() - 1
+        if w.slots[i].table != VACANT { fail .Malformed }
+        let e = Entity { slot: index, version: w.slots[i].generation }
+        w.slots[i].table = table
+        w.slots[i].row = row.to_u32()
+        // The encoder materialized the effective writes. Restore occupancy
+        // and mark this arrival at the loaded cursor, like a normal insertion.
+        push_entity(mut w, table, e)
+        for col in mut w.tables[table].columns {
+            read_checkpoint_record(mut col, mut r, version, mut scratch)?
+        }
+    }
+    w.count += rows
+}
+
+priv fn read_checkpoint_free(mut w: World, mut r: std.bytes.Reader, count: u64) fails { CheckpointError } {
+    if count > w.slots.len() - w.len() { fail .Malformed }
+    let previous = 0u32
+    for _ in 0..count {
+        let index = read32(mut r)?
+        if index == 0 || index.to_u64() > w.slots.len() { fail .Malformed }
+        let i = index.to_u64() - 1
+        let slot = w.slots[i]
+        if slot.table != VACANT || slot.row != std.u32.MAX || slot.generation == 1 {
+            fail .Malformed
+        }
+        w.slots[i].row = 0
+        if previous == 0 {
+            w.free = index
+        } else {
+            w.slots[previous.to_u64() - 1].row = index
+        }
+        previous = index
+    }
+    for slot in w.slots {
+        if slot.table == VACANT && slot.row == std.u32.MAX {
+            if slot.generation != std.u32.MAX { fail .Malformed }
+            w.retired += 1
+        }
+    }
+}
+
+// Each packed member starts unclaimed. A slot supplies exactly as many keys
+// as it owns, in head-to-tail order. Reject reuse before writing either link.
+priv fn read_checkpoint_memberships(mut w: World, mut r: std.bytes.Reader) fails { CheckpointError } {
+    for i in 0..w.slots.len() {
+        let count = w.slots[i].sparse
+        if count == 0 { continue }
+        let e = Entity { slot: (i + 1).to_u32(), version: w.slots[i].generation }
+        let prev = 0u64
+        let last = 0u64
+        for _ in 0..count {
+            let .Some(c) = w.component_at(read32(mut r)?.to_u64()) else { fail .Malformed }
+            if c.pool == 0 { fail .Malformed }
+            let p = c.pool - 1
+            let .Some(row) = sparse_row(w.pools[p], e) else { fail .Malformed }
+            if w.pools[p].links[row].prev != std.u64.MAX { fail .Malformed }
+            if prev == 0 {
+                w.slots[i].sparse = c.pool
+            } else {
+                w.pools[prev - 1].links[last].next = c.pool
+            }
+            w.pools[p].links[row].prev = prev
+            prev = c.pool
+            last = row
+        }
+    }
+}
+
+priv fn read_checkpoint_sparse(
+    mut w: World, mut r: std.bytes.Reader, mut budget: CheckpointBudget, mut scratch: Vec<u64>
+) fails { CheckpointError } {
+    if w.pools.is_empty() { return }
+    let version = w.version()
+    for p in 0..w.pools.len() {
+        let rows = read32(mut r)?.to_u64()
+        if rows > w.len() { fail .Malformed }
+        charge_rows(mut budget, rows, 1, w.pools[p].column.key.width(), true)?
+        for row in 0..rows {
+            let e = checkpoint_entity(w, read32(mut r)?)?
+            let index = e.index().to_u64() - 1
+            if sparse_row(w.pools[p], e).is_some() { fail .Malformed }
+            if !w.pools[p].pages.contains(index / PAGE_SIZE) { charge_pages(mut budget, 1)? }
+            read_checkpoint_record(mut w.pools[p].column, mut r, version, mut scratch)?
+            w.pools[p].entities.push(e)
+            w.pools[p].links.push(Neighbors { prev: std.u64.MAX, next: 0 })
+            set_entry(mut w.pools[p], e, (row + 1).to_u32())
+            w.slots[index].sparse += 1
+        }
+    }
+    read_checkpoint_memberships(mut w, mut r)?
+}
+
+/// Decode into a fresh timeline. No existing world is borrowed or mutated.
+/// Rebind the schema and create new query handles after success.
+pub fn World.from_checkpoint(
+    bytes: [u8], schema: u64, limits: CheckpointLimits
+) -> World fails { CheckpointError } {
+    let budget = checkpoint_budget(limits, true, bytes.len())?
+    let r = std.bytes.Reader.new(bytes)
+    if read32(mut r)? != CHECKPOINT_MAGIC { fail .BadMagic }
+    if read32(mut r)? != CHECKPOINT_VERSION { fail .UnsupportedVersion }
+    if read64(mut r)? != schema { fail .WrongSchema }
+    let version = read64(mut r)?
+    let limit = read32(mut r)?
+    let counts = CheckpointCounts {
+        components: read32(mut r)?.to_u64(), relations: read32(mut r)?.to_u64()
+        slots: read32(mut r)?.to_u64(), tables: read32(mut r)?.to_u64()
+        free: read32(mut r)?.to_u64(), pairs: read32(mut r)?.to_u64()
+    }
+    charge_header(mut budget, counts, limit)?
+    let w = World.with_limit(limit)
+    w.change = version
+    read_checkpoint_schema(mut w, mut r, counts, mut budget)?
+    let scratch = Vec.new<u64>()
+    for table in 0..counts.tables {
+        read_checkpoint_table(mut w, mut r, mut budget, table, mut scratch)?
+    }
+    read_checkpoint_free(mut w, mut r, counts.free)?
+    read_checkpoint_sparse(mut w, mut r, mut budget, mut scratch)?
+    read_checkpoint_graph(mut w, mut r, counts.pairs)?
+    if !r.is_empty() { fail .Trailing }
+    move w
+}

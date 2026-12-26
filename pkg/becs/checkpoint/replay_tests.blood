@@ -1,0 +1,200 @@
+namespace becs
+
+test "portable checkpoint distinguishes retirement from a final reusable generation" {
+    let limits = CheckpointLimits {}
+    for limit in [0u32, std.u32.MAX] {
+        let empty = World.with_limit(limit)
+        let bytes = empty.checkpoint(0, limits)?
+        assert bytes.len() == 60
+        let restored = World.from_checkpoint(bytes, 0, limits)?
+        assert restored.remaining() == limit.to_u64()
+        assert restored.spawn() == empty.spawn()
+    }
+    let w = World.with_limit(5)
+    for _ in 0..4 { spawn_one(mut w) }
+    // Reach exhaustion without billions of intermediate releases.
+    w.slots[0].generation = std.u32.MAX
+    w.slots[1].generation = std.u32.MAX - 1
+    assert w.despawn(Entity { slot: 1, version: std.u32.MAX })
+    assert w.despawn(Entity { slot: 2, version: std.u32.MAX - 1 })
+    assert w.despawn(Entity { slot: 3, version: 1 })
+    let bytes = w.checkpoint(1, limits)?
+    let restored = World.from_checkpoint(bytes, 1, limits)?
+    assert restored.remaining() == 3 && restored.len() == 1
+    assert restored.checkpoint(1, limits)? == bytes
+    for index in [3u32, 2, 5] {
+        let e = spawn_one(mut restored)
+        assert e.index() == index && e == spawn_one(mut w)
+        if index == 2 { assert e.generation() == std.u32.MAX }
+    }
+    assert restored.spawn().is_none()
+    restored.clear()
+    w.clear()
+    assert restored.remaining() == 3
+    assert restored.checkpoint(1, limits)? == w.checkpoint(1, limits)?
+}
+
+priv fn checkpoint_replay(
+    mut w: World, template: Entity, arriving: Entity, x: Component, tag: Component, rare: Component
+) {
+    let .Some(copy) = w.instantiate(template) else {
+        assert false
+        return
+    }
+    assert !w.is_prefab(copy) && w.is_prefab(template)
+    let q = w.query(Filter.new().with(x))
+    let selected = w.query(Filter.new().with(rare))
+    assert w.update(q, x, 2) { _, mut words => for v in mut words { v += 2 } } == 4
+    assert w.update(selected, x, 1) { _, mut words => words[0] *= 3 } == 3
+    assert w.update_sparse(q, rare, 1) { _, mut words => words[1] = 9 } == 3
+    assert w.remove(arriving, tag) && w.remove(copy, rare)
+    assert w.set(template, x, 88)
+    assert w.get(copy, x) == .Some(36)
+    assert w.despawn(template)
+    assert w.release_query(q) && w.release_query(selected)
+    check_rows(w)
+}
+
+test "portable checkpoint preserves effective stamps, empty layouts, prefabs and packed sparse order" {
+    let limits = CheckpointLimits {}
+    let w = World.new()
+    let x = w.register(.Table)
+    let tag = w.register_words(.Table, 0)
+    let pair = w.register_words(.Table, 2)
+    let rare = w.register_words(.Sparse, 2)
+    let flag = w.register_words(.Sparse, 0)
+    let unused = w.register(.Table)
+    assert w.layout([unused, pair]).is_some()
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    assert w.set(template, x, 10)
+    assert w.set_words(template, pair, [std.u64.MAX, 1])
+    assert w.add(template, tag) && w.add(template, flag)
+    assert w.set_words(template, rare, [std.u64.MAX, 2])
+    let .Some(a) = w.instantiate(template) else {
+        assert false
+        return
+    }
+    let .Some(b) = w.instantiate(template) else {
+        assert false
+        return
+    }
+    let arriving = spawn_one(mut w)
+    assert w.set(arriving, x, 42) && w.set_words(arriving, pair, [5, 6])
+    let original = w.change_of(arriving, x)
+    let group = w.query(Filter.new().with(tag))
+    let cursor = w.version()
+    assert w.update(group, x, 1) { _, mut words => words[0] += 1 } == 2
+    let write = w.version()
+    assert w.add(arriving, tag)
+    assert w.remove(a, rare) && w.set_words(a, rare, [3, 4])
+    let bytes = w.checkpoint(42, limits)?
+    let restored = World.from_checkpoint(bytes, 42, limits)?
+    check_rows(restored)
+    assert restored.tables.len() == w.tables.len()
+    assert restored.is_prefab(template) && restored.change_of(arriving, x) == original
+    assert restored.change_of(a, x) == w.change_of(a, x)
+    assert restored.change_of(b, x) == w.change_of(b, x)
+    assert restored.version() == w.version()
+    let recent = restored.query(Filter.new().changed(x, cursor))
+    assert restored.count(recent) == 2 && restored.first(recent) == .Some(a)
+    assert restored.since(recent, write) && restored.count(recent) == 0
+    let prefabs = restored.query(Filter.new().prefabs_only())
+    assert restored.count(prefabs) == 1 && restored.first(prefabs) == .Some(template)
+    let ids = Vec.new<Entity>()
+    let all = restored.query(Filter.new().include_prefabs())
+    restored.each_sparse(all, rare, 2) { members, _ => for e in members { ids.push(e) } }
+    let expected: Vec<Entity> = [template, b, a]
+    assert ids == expected
+    assert restored.checkpoint(42, limits)? == bytes
+    checkpoint_replay(mut restored, template, arriving, x, tag, rare)
+    assert w.is_prefab(template)
+    checkpoint_replay(mut w, template, arriving, x, tag, rare)
+    assert restored.checkpoint(42, limits)? == w.checkpoint(42, limits)?
+}
+
+test "portable checkpoint retains saturation and distinguishes sparse page costs" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let s = w.register(.Sparse)
+    let a = spawn_one(mut w)
+    for _ in 0..255 { spawn_one(mut w) }
+    let b = spawn_one(mut w)
+    w.change = std.u64.MAX - 2
+    assert w.set(a, x, 99) && w.set(a, s, 9) && w.set(b, s, 10)
+    let limits = CheckpointLimits {}
+    let bytes = w.checkpoint(SAMPLE_SCHEMA, limits)?
+    checkpoint_limited(w, bytes, CheckpointLimits { max_sparse_pages: 1 })
+    let restored = World.from_checkpoint(bytes, SAMPLE_SCHEMA, limits)?
+    assert restored.version() == std.u64.MAX
+    let q = restored.query(Filter.new().changed(s, std.u64.MAX))
+    assert restored.count(q) == 2
+    assert restored.update(q, x, 3) { _, mut words => words[0] += 1 } == 1
+    assert restored.change_of(a, x) == .Some(Change { added: std.u64.MAX - 1, written: std.u64.MAX })
+    assert restored.set(b, s, 0) && restored.version() == std.u64.MAX
+}
+
+priv fn checkpoint_neighbors(w: World, e: Entity, r: Relation, incoming: bool) -> Vec<Entity> {
+    let neighbors = Vec.new<Entity>()
+    if incoming {
+        w.each_source(r, e) { source => neighbors.push(source) }
+    } else {
+        w.each_target(e, r) { target => neighbors.push(target) }
+    }
+    move neighbors
+}
+
+test "portable checkpoint preserves both adjacency orders through reuse and shared endpoints" {
+    let w = World.new()
+    let many = w.relation(.Many)
+    let one = w.relation(.Exclusive)
+    let parent = w.relation(.Tree)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    assert w.link(a, many, b) && w.link(c, many, d)
+    assert w.link(a, many, c) && w.link(c, many, b)
+    assert w.unlink(a, many, b) && w.link(a, many, d)
+    assert w.link(a, one, d) && w.link(a, parent, d)
+    assert w.link(c, parent, d) && w.link(a, many, b)
+    assert w.link(b, many, b) && w.link(b, one, a) && w.link(b, one, b)
+    assert w.link(c, many, c) && w.link(a, many, a)
+    let expected_out: Vec<Entity> = [c, d, b, a]
+    let expected_in: Vec<Entity> = [c, a, b]
+    let limits = CheckpointLimits {}
+    let bytes = w.checkpoint(5, limits)?
+    let restored = World.from_checkpoint(bytes, 5, limits)?
+    assert checkpoint_neighbors(restored, a, many, false) == expected_out
+    assert checkpoint_neighbors(restored, b, many, true) == expected_in
+    assert restored.target(b, one) == .Some(b) && restored.target(a, parent) == .Some(d)
+    assert !restored.link(d, parent, a)
+    assert restored.checkpoint(5, limits)? == bytes
+    assert restored.unlink(c, many, d) && w.unlink(c, many, d)
+    assert restored.link(a, one, c) && w.link(a, one, c)
+    assert restored.despawn_tree(d, parent) == 3 && w.despawn_tree(d, parent) == 3
+    assert restored.checkpoint(5, limits)? == w.checkpoint(5, limits)?
+    assert spawn_one(mut restored) == Entity { slot: c.index(), version: 2 }
+    assert spawn_one(mut restored) == Entity { slot: a.index(), version: 2 }
+}
+
+test "portable checkpoint validates deep trees iteratively including a cycle at the tail" {
+    let w = World.new()
+    let r = w.relation(.Tree)
+    let root = spawn_one(mut w)
+    let previous = root
+    for _ in 0..4096 {
+        let e = spawn_one(mut w)
+        assert w.link(e, r, previous)
+        previous = e
+    }
+    let limits = CheckpointLimits {}
+    let bytes = w.checkpoint(SAMPLE_SCHEMA, limits)?
+    let restored = World.from_checkpoint(bytes, SAMPLE_SCHEMA, limits)?
+    assert restored.despawn_tree(root, r) == 4097 && restored.is_empty()
+    let at = bytes.len() - 12 * w.pair_count() + 8
+    checkpoint_edit(mut bytes, at, previous.index())
+    assert checkpoint_failure(bytes) == .Some(CheckpointError.Malformed)
+}

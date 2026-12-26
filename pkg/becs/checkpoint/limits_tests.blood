@@ -1,0 +1,161 @@
+namespace becs
+
+priv fn checkpoint_limited(w: World, bytes: [u8], limits: CheckpointLimits) {
+    let encoded = try w.checkpoint(SAMPLE_SCHEMA, limits)
+    let decoded = try World.from_checkpoint(bytes, SAMPLE_SCHEMA, limits)
+    assert encoded.err() == .Some(CheckpointError.Limit)
+    assert decoded.err() == .Some(CheckpointError.Limit)
+}
+
+test "portable checkpoint enforces inclusive aggregate budgets in both directions" {
+    let w = checkpoint_sample()
+    let bytes = checkpoint_vector()
+    let exact = CheckpointLimits {
+        max_bytes: 228, max_slots: 3, max_components: 3, max_relations: 2, max_tables: 2
+        max_columns: 1, max_records: 3, max_words: 2, max_sparse_pages: 2, max_pairs: 2
+    }
+    assert w.checkpoint(SAMPLE_SCHEMA, exact)? == bytes
+    assert World.from_checkpoint(bytes, SAMPLE_SCHEMA, exact)?.len() == 2
+    checkpoint_limited(w, bytes, CheckpointLimits { max_bytes: 227 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_slots: 2 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_components: 2 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_relations: 1 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_tables: 1 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_columns: 0 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_records: 2 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_words: 1 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_sparse_pages: 1 })
+    checkpoint_limited(w, bytes, CheckpointLimits { max_pairs: 1 })
+    assert w.checkpoint(SAMPLE_SCHEMA, exact)? == bytes
+}
+
+priv fn checkpoint_edit(mut bytes: Vec<u8>, at: u64, value: u32) {
+    std.bytes.store_u32_le_slice(mut bytes[..], at, value)
+}
+
+// Even if an application opens every soft limit, a header alone cannot
+// cause a reserve or a loop over its declared contents.
+@budget(max_heap_allocs: 0)
+priv fn reject_checkpoint_header(bytes: [u8]) -> Option<CheckpointError> {
+    let limits = CheckpointLimits {
+        max_bytes: std.u64.MAX, max_slots: std.u64.MAX, max_components: std.u64.MAX
+        max_relations: std.u64.MAX, max_tables: std.u64.MAX, max_columns: std.u64.MAX
+        max_pairs: std.u64.MAX, max_sparse_pages: std.u64.MAX
+        max_words: std.u64.MAX, max_records: std.u64.MAX
+    }
+    (try World.from_checkpoint(bytes, SAMPLE_SCHEMA, limits)).err()
+}
+
+test "portable checkpoint malicious counts are bounded before allocation and multiplication" {
+    for at in [28u64, 32, 36, 40, 48] {
+        let bytes = checkpoint_vector()
+        checkpoint_edit(mut bytes, at, std.u32.MAX)
+        assert reject_checkpoint_header(bytes) == .Some(CheckpointError.Limit)
+        checkpoint_edit(mut bytes, 24, std.u32.MAX)
+        checkpoint_edit(mut bytes, at, 8192)
+        assert reject_checkpoint_header(bytes) == .Some(CheckpointError.Truncated)
+    }
+    let bytes = checkpoint_vector()
+    checkpoint_edit(mut bytes, 44, std.u32.MAX)
+    assert reject_checkpoint_header(bytes) == .Some(CheckpointError.Malformed)
+    // Signatures, table rows, sparse counts and a maximum-width record.
+    for at in [84u64, 88, 96, 100, 140, 172] {
+        let bad = checkpoint_vector()
+        checkpoint_edit(mut bad, at, std.u32.MAX)
+        assert checkpoint_failure(bad).is_some()
+    }
+    let wide = checkpoint_vector()
+    checkpoint_edit(mut wide, 52, 65535)
+    assert checkpoint_failure(wide) == .Some(CheckpointError.Truncated)
+    let wide_sparse = checkpoint_vector()
+    checkpoint_edit(mut wide_sparse, 56, 131071)
+    assert checkpoint_failure(wide_sparse) == .Some(CheckpointError.Truncated)
+}
+
+priv fn malformed_checkpoint(at: u64, value: u32) {
+    let bytes = checkpoint_vector()
+    checkpoint_edit(mut bytes, at, value)
+    assert checkpoint_failure(bytes) == .Some(CheckpointError.Malformed)
+}
+
+test "portable checkpoint rejects invalid slots, references, keys, timestamps and memberships" {
+    malformed_checkpoint(24, 2)
+    malformed_checkpoint(52, 131072)
+    malformed_checkpoint(64, 3)
+    malformed_checkpoint(72, 0)
+    malformed_checkpoint(80, 1)
+    malformed_checkpoint(92, 0)
+    malformed_checkpoint(92, 4)
+    malformed_checkpoint(104, 1)
+    malformed_checkpoint(104, 3)
+    malformed_checkpoint(108, 2)
+    malformed_checkpoint(112, 0)
+    malformed_checkpoint(112, 2)
+    malformed_checkpoint(120, 4)
+    malformed_checkpoint(136, 1)
+    malformed_checkpoint(144, 3)
+    malformed_checkpoint(148, 0)
+    malformed_checkpoint(156, 1)
+    malformed_checkpoint(188, 4)
+    malformed_checkpoint(196, 0)
+    malformed_checkpoint(196, 1)
+    malformed_checkpoint(200, 3)
+    malformed_checkpoint(204, 3)
+    malformed_checkpoint(208, 2)
+    malformed_checkpoint(212, 0)
+    malformed_checkpoint(224, 4)
+    // Moving a tag to another live slot leaves the old membership order invalid.
+    malformed_checkpoint(176, 2)
+}
+
+test "portable checkpoint rejects duplicate signatures, unsorted keys, free links and sparse rows" {
+    let limits = CheckpointLimits {}
+    let w = World.with_limit(4)
+    let x = w.register(.Table)
+    let y = w.register(.Table)
+    let s = w.register(.Sparse)
+    assert w.layout([x]).is_some()
+    assert w.layout([y]).is_some()
+    assert w.layout([x, y]).is_some()
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    assert w.despawn(c) && w.despawn(d)
+    assert w.set(a, s, 9) && w.set(b, s, 8)
+    let bytes = w.checkpoint(SAMPLE_SCHEMA, limits)?
+    // 80 + 16 (table 0), 12, 12, 16, 8 (free), 4, two 28-byte rows and 8.
+    assert bytes.len() == 212
+    for at in [116u64, 132, 140, 176] {
+        let broken = bytes.clone()
+        let value = if at == 140 { 4u32 } else if at == 176 { 1u32 } else { 0u32 }
+        checkpoint_edit(mut broken, at, value)
+        assert checkpoint_failure(broken) == .Some(CheckpointError.Malformed)
+    }
+    checkpoint_edit(mut bytes, 128, 1)
+    checkpoint_edit(mut bytes, 132, 0)
+    assert checkpoint_failure(bytes) == .Some(CheckpointError.Malformed)
+    assert w.len() == 2 && w.get(b, s) == .Some(8)
+}
+
+test "portable checkpoint rejects duplicate and conflicting edges, tree cycles and reordered ties" {
+    malformed_checkpoint(212, 1)
+    malformed_checkpoint(220, 1)
+    let same = checkpoint_vector()
+    checkpoint_edit(mut same, 216, 1)
+    checkpoint_edit(mut same, 220, 1)
+    checkpoint_edit(mut same, 224, 2)
+    assert checkpoint_failure(same) == .Some(CheckpointError.Malformed)
+    let exclusive = checkpoint_vector()
+    checkpoint_edit(mut exclusive, 68, 1)
+    checkpoint_edit(mut exclusive, 216, 1)
+    checkpoint_edit(mut exclusive, 220, 1)
+    assert checkpoint_failure(exclusive) == .Some(CheckpointError.Malformed)
+    let order = checkpoint_vector()
+    for i in 0u64..12 {
+        let tmp = order[204 + i]
+        order[204 + i] = order[216 + i]
+        order[216 + i] = tmp
+    }
+    assert checkpoint_failure(order) == .Some(CheckpointError.Malformed)
+}

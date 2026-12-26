@@ -1,0 +1,63 @@
+namespace checkpoint
+
+// The same registration order, values and links as the v1 golden vector.
+priv const SCHEMA: u64 = 0x0102030405060708
+
+@derive(Copy, Eq)
+priv struct Score {
+    value: u64
+}
+
+impl becs.Word for Score {
+    fn pack(score: Score) -> u64 { score.value }
+    fn unpack(bits: u64) -> Score { Score { value: bits } }
+}
+
+priv fn round_trip(max_bytes: u32) -> u64 fails { becs.CheckpointError } {
+    let limits = becs.CheckpointLimits { max_bytes: max_bytes.to_u64() }
+    let w = becs.World.with_limit(5)
+    let score = w.key<Score>(.Table)
+    let sparse = w.register(.Sparse)
+    let tag = w.register_words(.Sparse, 0)
+    let many = w.relation(.Many)
+    let tree = w.relation(.Tree)
+    let .Some(a) = w.spawn() else { return 0 }
+    let .Some(b) = w.spawn() else { return 0 }
+    let .Some(c) = w.spawn() else { return 0 }
+    if !score.set(mut w, a, Score { value: 0x8899aabbccddeeff }) { return 0 }
+    if !w.set(a, sparse, 0x0102030405060708) || !w.add(a, tag) || !w.despawn(c) { return 0 }
+    if !w.link(b, many, a) || !w.link(a, tree, b) { return 0 }
+    let bytes = w.checkpoint(SCHEMA, limits)?
+    if bytes.len() != 228 { return 0 }
+    if (try becs.World.from_checkpoint(bytes.view_of()[0..227], SCHEMA, limits)).is_ok() { return 0 }
+
+    let fresh = becs.World.from_checkpoint(bytes, SCHEMA, limits)?
+    let .Some(points) = fresh.key_at<Score>(0) else { return 0 }
+    let .Some(extra) = fresh.component_at(1) else { return 0 }
+    let .Some(marker) = fresh.component_at(2) else { return 0 }
+    let .Some(links) = fresh.relation_at(0) else { return 0 }
+    let .Some(parent) = fresh.relation_at(1) else { return 0 }
+    if fresh.component_at(3).is_some() || fresh.relation_at(2).is_some() { return 0 }
+    if points.component().storage() != .Table || extra.storage() != .Sparse ||
+        extra.width() != 1 || marker.width() != 0 || marker.storage() != .Sparse ||
+        links.kind() != .Many || parent.kind() != .Tree || fresh.key_at<Score>(2).is_some() { return 0 }
+    if fresh.get(a, extra) != .Some(0x0102030405060708) || fresh.target(a, parent) != .Some(b) { return 0 }
+    let q = fresh.query(becs.Filter.new().with(marker).pair(parent, b))
+    if fresh.checkpoint(SCHEMA, limits)? != bytes || fresh.spawn() != w.spawn() { return 0 }
+    let n = fresh.update(q, points.component(), 1) { _, mut words => words[0] += 1 }
+    if n != 1 || points.get(fresh, a) != .Some(Score { value: 0x8899aabbccddef00 }) { return 0 }
+
+    let sum = 0u64
+    for i in 0..bytes.len() { sum += (i + 1) * bytes[i].to_u64() }
+    sum
+}
+
+/// Return the position-weighted sum of the golden bytes, or zero on failure.
+@export("becs_checkpoint")
+pub fn smoke(max_bytes: u32) -> u64 { round_trip(max_bytes) ?? 0 }
+
+test "portable checkpoint public round trip and strict byte limit" {
+    assert smoke(227) == 0
+    assert smoke(228) == 220716
+    assert smoke(std.u32.MAX) == 220716
+}
