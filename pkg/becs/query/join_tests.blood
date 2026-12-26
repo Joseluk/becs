@@ -1,0 +1,92 @@
+namespace becs
+
+@budget(max_heap_allocs: 0)
+priv fn edit_sparse_join(mut w: World, q: Query, key: Component) -> u64 {
+    w.update_sparse(q, key, 53) { _, mut words => for word in mut words { word += 1 } }
+}
+
+test "packed sparse intersections and exclusions match the ordinary table scan" (seed: u64) {
+    let w = World.new()
+    let x = w.register(.Sparse)
+    let marker = w.register_words(.Sparse, 0)
+    let keep = w.query(Filter.new().with(marker))
+    let omit = w.query(Filter.new().without(marker))
+    let self_only = w.query(Filter.new().with(x))
+    let excluded = w.query(Filter.new().without(x))
+    let all = w.query(Filter.new())
+    let ids = Vec.with_capacity<Entity>(1031)
+    let state = seed
+    for i in 0u64..1031 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if i % 4 != 0 { assert w.set(e, x, 0) }
+        if i % 5 == 0 { assert w.add(e, marker) }
+    }
+    for pass in 0u64..12 {
+        let .Some(template) = w.prefab() else {
+            assert false
+            return
+        }
+        assert w.set(template, x, 9) && w.add(template, marker)
+        if pass % 2 == 0 { assert w.despawn(template) }
+        for _ in 0..127 {
+            let i = draw(mut state, ids.len())
+            let e = ids[i]
+            let op = draw(mut state, 3)
+            if op == 0 {
+                assert w.despawn(e)
+                ids[i] = spawn_one(mut w)
+            } else if op == 1 {
+                if w.has(e, marker) { assert w.remove(e, marker) } else { assert w.add(e, marker) }
+            } else {
+                if w.has(e, x) { assert w.remove(e, x) } else { assert w.set(e, x, 0) }
+            }
+        }
+        let present = pool_order(w, keep, x)
+        let missing = pool_order(w, omit, x)
+        let universe = pool_order(w, all, x)
+        assert pool_order(w, excluded, x).is_empty()
+        assert pool_order(w, self_only, x) == universe
+        let a = Vec.new<Entity>()
+        let b = Vec.new<Entity>()
+        for e in universe {
+            if w.has(e, marker) { a.push(e) } else { b.push(e) }
+        }
+        assert present == a && missing == b
+        assert edit_sparse_join(mut w, keep, x) == present.len()
+        assert edit_sparse_join(mut w, omit, x) == missing.len()
+        compare_traversals(w, keep)
+        if pass % 2 != 0 {
+            assert w.get(template, x) == .Some(9)
+            assert w.despawn(template)
+        }
+    }
+    check_rows(w)
+}
+
+test "single-term counts switch back to filtered evaluation as membership changes" {
+    let w = World.new()
+    let dense = w.register(.Table)
+    let marker = w.register_words(.Sparse, 0)
+    let link = w.relation(.Many)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let q = w.query(Filter.new().with(dense).pair(link, a))
+    let rare = w.query(Filter.new().with(dense).with(marker))
+    assert w.set(a, dense, 1) && w.set(b, dense, 2)
+    assert w.link(a, link, a) && w.link(b, link, a)
+    assert w.add(a, marker) && w.add(b, marker)
+    assert w.count(q) == 2 && w.count(rare) == 2
+    assert w.remove(b, dense)
+    assert w.count(q) == 1 && w.count(rare) == 1
+    let extra = w.relation(.Many)
+    assert w.link(a, extra, a)
+    assert w.set(b, dense, 2)
+    assert w.count(q) == 2 && w.count(rare) == 2
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    assert w.set(template, dense, 3) && w.add(template, marker) && w.link(template, link, a)
+    assert w.count(q) == 2 && w.count(rare) == 2
+}

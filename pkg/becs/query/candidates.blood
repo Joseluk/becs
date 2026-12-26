@@ -105,7 +105,17 @@ pub fn World.count(w: World, q: Query) -> u64 {
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     if plan.filter.rows.is_empty() { return table_rows(w, plan) }
     if !plan.filter.indexed { return count_filtered_tables(w, plan) }
-    match candidates(w, plan, table_rows(w, plan)) {
+    let rows = table_rows(w, plan)
+    if rows == w.count && plan.filter.rows.len() == 1 {
+        match plan.filter.rows[0] {
+            .Present(c) if known(w, c) => return w.pools[c.pool - 1].entities.len(),
+            .Linked { relation, target } if w.graph.kinds.len() == 1 && registered(w.graph, relation) => {
+                return w.in_degree(target)
+            },
+            _ => (),
+        }
+    }
+    match candidates(w, plan, rows) {
         .Empty => 0,
         .Pool(p) => count_pool(w, plan, w.pools[p]) { _ => () },
         .Incoming { first, relation } => count_links(w, plan, first, relation) { _ => () },
