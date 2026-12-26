@@ -1,0 +1,53 @@
+namespace lifecycle
+
+// Pair a removal reader with a changed query. Apply disappearances first so
+// a surviving re-add in the same interval gets its final value.
+test "project only changed records and exact removals into an external index" {
+    let w = becs.World.new()
+    let key = w.register(.Table)
+    let .Some(start) = w.track_removals(8) else {
+        assert false
+        return
+    }
+    let changed = w.query(becs.Filter.new().changed(key, w.version()))
+    let external = Map.new<becs.Entity, u64>()
+    let .Some(a) = w.spawn() else {
+        assert false
+        return
+    }
+    let .Some(b) = w.spawn() else {
+        assert false
+        return
+    }
+    assert w.set(a, key, 4) && w.set(b, key, 8)
+    external.insert(a, 4)
+    external.insert(b, 8)
+    assert w.since(changed, w.version())
+
+    assert w.remove(a, key) && w.set(a, key, 9)
+    assert w.despawn(b)
+    let .Some(c) = w.spawn() else {
+        assert false
+        return
+    }
+    assert c.index() == b.index() && b != c
+    assert w.set(c, key, 10)
+    let next = w.read_removals(start) { event =>
+        match event {
+            .Despawn(e) => { let _ = external.remove(e) },
+            .Component { entity, key: removed } => {
+                if removed == key { let _ = external.remove(entity) }
+            },
+            .Pair { .. } => (),
+        }
+    }
+    assert next.is_some() && external.len() == 0
+    let count = w.each(changed, 64) { batch =>
+        if batch.column(key) is .Some(data) {
+            for i in 0..data.len() { external.insert(batch.entities()[i], data[i]) }
+        }
+    }
+    assert count == 2 && external.len() == 2
+    assert external.get_cloned(a) == .Some(9)
+    assert external.get_cloned(c) == .Some(10) && !external.contains(b)
+}

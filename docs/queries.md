@@ -37,7 +37,8 @@ Groups with only table keys are resolved once per archetype.
 Capture `let cursor = w.version()` before writing. The added filter checks
 insertion after that cursor. Changed also checks overwrites, even if the bits
 were equal. Removing and re-adding counts as an insertion. Removed values
-cannot match. A change query keeps its cursor between calls. Use
+cannot match. Use the optional [removal history](removals.md) to track
+disappearances. A change query keeps its cursor between calls. Use
 `w.since(q, new_cursor)` to advance all its version terms. At `u64.MAX`
 the counter saturates and values stamped at that version keep matching.
 This avoids losing writes at exhaustion.

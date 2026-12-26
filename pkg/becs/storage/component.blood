@@ -125,11 +125,15 @@ pub fn World.set_words(mut w: World, e: Entity, c: Component, words: [u64]) -> b
 
 pub fn World.remove(mut w: World, e: Entity, c: Component) -> bool {
     if !w.alive(e) || !known(w, c) { return false }
-    if c.pool != 0 { return drop_sparse(mut w, e, c.pool) }
-    let slot = w.slots[e.slot.to_u64() - 1]
-    if column_index(w.tables[slot.table], c).is_none() { return false }
-    let empty: [u64; 0] = []
-    migrate(mut w, e, c, empty, w.change)
+    if c.pool != 0 {
+        if !drop_sparse(mut w, e, c.pool) { return false }
+    } else {
+        let slot = w.slots[e.slot.to_u64() - 1]
+        if column_index(w.tables[slot.table], c).is_none() { return false }
+        let empty: [u64; 0] = []
+        migrate(mut w, e, c, empty, w.change)
+    }
+    if w.removals.limit != 0 { record_removal(mut w.removals, .Component { entity: e, key: c }) }
     true
 }
 

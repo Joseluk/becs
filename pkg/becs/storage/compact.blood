@@ -44,6 +44,7 @@ pub fn World.compact(mut w: World) {
     w.trim_empty()
     fit_buffer(mut w.slots)
     fit_buffer(mut w.components)
+    fit_buffer(mut w.removals.items)
     for t in mut w.tables {
         if t.entities.is_empty() { continue }
         t.edges = Map.new()

@@ -1,0 +1,80 @@
+namespace becs
+
+/// A disappearance observed after the corresponding operation succeeded.
+/// A despawn covers the entire entity and its incident links in one event.
+@derive(Copy, Eq, Show)
+pub enum Removal {
+    Despawn(Entity)
+    Component { entity: Entity, key: Component }
+    Pair { source: Entity, relation: Relation, target: Entity }
+}
+
+/// A world-local position between events. Readers advance independently.
+@derive(Copy, Eq)
+pub struct RemovalCursor {
+    priv sequence: u64
+}
+
+priv struct RemovalLog {
+    limit: u64
+    sequence: u64
+    first: u64
+    items: Vec<Removal>
+}
+
+priv fn removal_log() -> RemovalLog {
+    RemovalLog { limit: 0, sequence: 0, first: 0, items: [] }
+}
+
+/// Begin a fresh, bounded removal history. Zero disables it. A new history
+/// invalidates existing readers. Storage grows only when events arrive.
+pub fn World.track_removals(mut w: World, capacity: u32) -> Option<RemovalCursor> {
+    let previous = w.removals.sequence
+    w.removals = removal_log()
+    w.removals.sequence = previous
+    if previous == std.u64.MAX { return .None }
+    w.removals.sequence += 1
+    w.removals.limit = capacity.to_u64()
+    w.removal_cursor()
+}
+
+/// Subscribe at the present moment without affecting other readers.
+pub fn World.removal_cursor(w: World) -> Option<RemovalCursor> {
+    if w.removals.limit == 0 { return .None }
+    .Some(RemovalCursor { sequence: w.removals.sequence })
+}
+
+priv fn record_removal(mut log: RemovalLog, event: Removal) {
+    if log.limit == 0 { return }
+    // Never wrap a reader back into an unrelated part of the stream.
+    if log.sequence == std.u64.MAX {
+        log.limit = 0
+        log.items = []
+        return
+    }
+    log.sequence += 1
+    if log.items.len() < log.limit {
+        log.items.push(event)
+    } else {
+        log.items[log.first] = event
+        log.first += 1
+        if log.first == log.limit { log.first = 0 }
+    }
+}
+
+/// Read in commit order. Return None without delivering a partial suffix
+/// if the log is disabled, reset, overrun or behind the supplied cursor.
+pub fn World.read_removals(
+    w: World, cursor: RemovalCursor, visit: Removal -> ()
+) -> Option<RemovalCursor> {
+    let log = w.removals
+    if log.limit == 0 || cursor.sequence > log.sequence { return .None }
+    let count = log.sequence - cursor.sequence
+    let n = log.items.len()
+    if count > n { return .None }
+    for i in (n - count)..n {
+        let index = log.first + i
+        visit(log.items[if index < n { index } else { index - n }])
+    }
+    .Some(RemovalCursor { sequence: log.sequence })
+}

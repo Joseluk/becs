@@ -1,0 +1,138 @@
+namespace becs
+
+priv fn read_events(w: World, cursor: RemovalCursor) -> Vec<Removal> {
+    let events = Vec.new<Removal>()
+    let next = w.read_removals(cursor) { event => events.push(event) }
+    assert next.is_some()
+    move events
+}
+
+test "removal readers are independent and overruns never deliver a partial suffix" {
+    let w = World.new()
+    assert w.removal_cursor().is_none()
+    let x = w.register(.Table)
+    let e = spawn_one(mut w)
+    let .Some(slow) = w.track_removals(2) else {
+        assert false
+        return
+    }
+    assert w.set(e, x, 1) && w.remove(e, x)
+    let .Some(fast) = w.removal_cursor() else {
+        assert false
+        return
+    }
+    assert read_events(w, slow).len() == 1
+    assert read_events(w, fast).is_empty()
+    assert w.despawn(e)
+    let next = spawn_one(mut w)
+    assert w.set(next, x, 2)
+    assert read_events(w, slow).len() == 2
+    assert !w.despawn(e) && !w.remove(e, x)
+    assert w.remove(next, x)
+    let expired = w.read_removals(slow) { _ => assert false }
+    assert expired.is_none()
+    let live = read_events(w, fast)
+    assert live.len() == 2
+    assert live[0] == .Despawn(e)
+    assert live[1] == .Component { entity: next, key: x }
+    w.compact()
+    assert read_events(w, fast) == live
+    let .Some(restart) = w.track_removals(1) else {
+        assert false
+        return
+    }
+    assert w.read_removals(fast) { _ => assert false }.is_none()
+    assert w.despawn(next)
+    assert read_events(w, restart)[0] == .Despawn(next)
+    assert w.track_removals(0).is_none()
+    assert w.read_removals(restart) { _ => assert false }.is_none()
+    assert w.stats().removal_limit == 0 && w.stats().removal_events == 0
+}
+
+test "a flush publishes only completed removals and coalesces despawn cleanup" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    let p = w.relation(.Tree)
+    let watches = w.relation(.Many)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let .Some(cursor) = w.track_removals(8) else {
+        assert false
+        return
+    }
+    let queue = Commands.new()
+    queue.link(a, p, b)
+    queue.link(a, p, b)
+    queue.link(b, p, a)
+    queue.link(a, p, c)
+    queue.link(a, watches, c)
+    queue.unlink(a, watches, c)
+    queue.set(a, x, 4)
+    queue.set(a, y, 7)
+    queue.remove(a, y)
+    queue.remove(a, y)
+    queue.despawn(a)
+    queue.spawn()
+    queue.remove(a, x)
+    assert read_events(w, cursor).is_empty()
+    let report = w.flush(mut queue)
+    assert report.rejected.len() == 3 && report.spawned[0].index() == a.index()
+    let events = read_events(w, cursor)
+    assert events.len() == 4
+    assert events[0] == .Pair { source: a, relation: p, target: b }
+    assert events[1] == .Pair { source: a, relation: watches, target: c }
+    assert events[2] == .Component { entity: a, key: y }
+    assert events[3] == .Despawn(a)
+    let branch = w.snapshot().into_world()
+    assert read_events(branch, cursor) == events
+    let bytes = w.checkpoint(7, CheckpointLimits {})?
+    let restored = World.from_checkpoint(bytes, 7, CheckpointLimits {})?
+    assert restored.removal_cursor().is_none()
+    assert restored.read_removals(cursor) { _ => assert false }.is_none()
+}
+
+test "clear emits identities in slot order and removing a subtree follows breadth first order" {
+    let w = World.new()
+    let parent = w.relation(.Tree)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    assert w.link(b, parent, a) && w.link(c, parent, a) && w.link(d, parent, b)
+    let .Some(at) = w.track_removals(4) else {
+        assert false
+        return
+    }
+    let saved = w.snapshot().into_world()
+    assert w.despawn_tree(a, parent) == 4
+    let tree = read_events(w, at)
+    assert tree[0] == .Despawn(a) && tree[1] == .Despawn(b)
+    assert tree[2] == .Despawn(c) && tree[3] == .Despawn(d)
+    saved.clear()
+    let all = read_events(saved, at)
+    assert all[0] == .Despawn(d) && all[3] == .Despawn(a)
+}
+
+test "removal positions do not wrap and invalid future cursors are refused" {
+    let w = World.new()
+    let .Some(at) = w.track_removals(std.u32.MAX) else {
+        assert false
+        return
+    }
+    assert w.removals.items.cap() == 0
+    let old = w.snapshot().into_world()
+    let e = spawn_one(mut w)
+    assert w.despawn(e)
+    let .Some(later) = w.removal_cursor() else {
+        assert false
+        return
+    }
+    assert old.read_removals(later) { _ => assert false }.is_none()
+    w.removals.sequence = std.u64.MAX
+    let fresh = spawn_one(mut w)
+    assert w.despawn(fresh)
+    assert w.removal_cursor().is_none() && w.track_removals(5).is_none()
+    assert w.read_removals(at) { _ => assert false }.is_none()
+}

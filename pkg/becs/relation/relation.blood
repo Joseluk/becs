@@ -43,6 +43,10 @@ pub fn World.link(mut w: World, source: Entity, relation: Relation, target: Enti
         if current != 0 && w.graph.edges[current - 1].pair.target == target { return true }
         if relation.kind == .Tree && forms_cycle(w.graph, source, relation, target) { return false }
         if current != 0 {
+            if w.removals.limit != 0 {
+                let old = w.graph.edges[current - 1].pair.target
+                record_removal(mut w.removals, .Pair { source, relation, target: old })
+            }
             retarget(mut w.graph, current, target)
             return true
         }
@@ -56,6 +60,9 @@ pub fn World.unlink(mut w: World, source: Entity, relation: Relation, target: En
     let id = edge_id(w.graph, Pair { source, relation, target })
     if id == 0 { return false }
     drop_edge(mut w.graph, id)
+    if w.removals.limit != 0 {
+        record_removal(mut w.removals, .Pair { source, relation, target })
+    }
     true
 }
 

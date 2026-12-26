@@ -37,7 +37,7 @@ replacement even if both operations occur in the same flush.
 another copy. Recording and restoring copy live contents, slot state and cached
 query plans. Budget for an extra world per retained checkpoint. For a stable
 binary representation, use the [portable codec](checkpoints.md) and recreate
-your query plans on load. External resources, schedules, input
+your query plans and [removal history](removals.md) on load. External resources, schedules, input
 queues and commands belong to the caller. Clone a command buffer before
 flushing it to replay a frame.
 

@@ -43,6 +43,7 @@ pub struct World {
     priv change: u64
     priv queries: std.SlotMap<Plan>
     priv graph: Graph
+    priv removals: RemovalLog
 }
 
 pub fn World.new() -> World { World.with_limit(std.u32.MAX) }
@@ -57,6 +58,7 @@ pub fn World.with_limit(limit: u32) -> World {
         occupied: [0]
         queries: std.SlotMap.new()
         graph: new_graph()
+        removals: removal_log()
     }
 }
 
@@ -123,6 +125,7 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
         w.retired += 1
     }
     w.count -= 1
+    if w.removals.limit != 0 { record_removal(mut w.removals, .Despawn(e)) }
     true
 }
 
