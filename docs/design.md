@@ -29,6 +29,11 @@ type erasure via raw pointers. It also makes encoding larger records explicit.
 A `Key<T>` pairs a one-word encoding with a type. Variable-size data stays with
 the application.
 
+`@derive(becs.Record)` generates a checked multi-word codec for an owned
+struct. A typed key can bind to an existing registration after loading.
+The application still determines the schema and the interpretation of
+equally wide fields.
+
 A dense-only query usually touches fewer rows than an entity-by-entity check.
 Its cost includes the matching tables, even those now empty. Sparse terms,
 version filters and pairs add per-row work. For a known target, reverse

@@ -19,28 +19,45 @@ examples and behavior tests.
 | Portability | [Run the movement example](../examples/movement/README.md) | Native, WASI and freestanding WebAssembly agree on fixed integer outputs |
 | Comparisons | [Repeat the samples](../benchmarks/results/README.md) | Every row passes the model before any timing comparison |
 
+## Additional checks
+
+* [Typed records](records.md) support checked automatic codecs, optional
+  fields and two outputs. `blood run records.main --release` exercises a client.
+  `python tools/check_api.py` tests the README and rejects invalid uses.
+* [Capacity management](memory.md) includes a repeatable unload and refill
+  probe. A separate [million-edge round trip](../examples/probes/README.md#large-world-and-clear)
+  verifies a 44,000,088-byte image, checks every link and clears the restored world.
+* [Portable checkpoints](checkpoints.md) have a fixed vector, schema and
+  resource checks and a native–WebAssembly exchange. Use
+  `blood test --release --seeds 64 -k "portable checkpoint seeded"`.
+* [Query probes](../examples/probes/README.md) compare before and after the
+  planner changes. [Multi-library workloads](../benchmarks/workloads/README.md)
+  compare every final row in sparse, relationship and fragmented scenes.
+  The [sample archive](../benchmarks/results/975b178/README.md) includes
+  paired timings and a second run with the same executables.
+* The [platform scripts](../CONTRIBUTING.md#platform-checks) cover WebAssembly,
+  the Android arm64 export and Apple's SDKs. Linking, simulator testing and
+  physical-device measurements are separate checks.
+
 ## Next milestones
 
-1. **Mobile integration.** Build the static example for an Apple device and
-   simulator using the appropriate SDKs. Compare the returned integer sums to
-   the portable module, then exercise context startup, repeated calls and
-   teardown. Record SDK, device, memory use and command lines. Android native
-   support depends on toolchain availability.
-2. **Long-running worlds.** Measure memory and query latency through repeated
-   creation and retirement of many distinct archetypes. Compare retaining
-   empty tables to reclaiming them. Require identical entity order, cached
-   query results and replay traces across any reclamation strategy.
-3. **More query shapes.** Add disjunction and optional typed multi-word access
-   with exact semantics for absent fields. Check them against generated
-   entity-by-entity predicates, including sparse and relation terms. Keep the
-   current dense path allocation-free.
-4. **Portable checkpoints.** Define a versioned schema and explicitly map world
-   and application identities before adding persistence. Accept a format only
-   after round trips on native and WebAssembly, rejection of malformed input
-   without partial restoration, and deterministic replay from the decoded state.
-5. **Broader comparisons.** Add high-churn sparse workloads and relation fan-out
-   to the external clients. Check resulting identities, values and adjacency
-   before timing. Report construction, iteration, mutation and memory separately.
+1. **Physical devices.** Run the same movement and checkpoint fixtures on
+   iPhone and Android hardware. Verify exported call boundaries, cold start,
+   teardown, memory pressure and identical integer outputs. Record device,
+   OS, toolchain and exact commands.
+2. **High-churn performance.** Compare alternatives on the checked sparse
+   and directed-link workloads at several densities. Preserve insertion order,
+   compare memory as well as time, and report setup separately. Keep the
+   zero-allocation checks for the dense and sparse steady-state paths.
+3. **Change propagation.** Measure the cost of advancing external projections
+   with many independent readers. Validate complete recovery after history
+   overrun, retargeting and replay across schema revisions.
+4. **Long-lived save formats.** Add migration fixtures before introducing a
+   second checkpoint version. Keep the v1 golden vector and reject incompatible
+   schema changes without partially adopting a world.
+5. **Schedule diagnostics.** Explore declared versus observed accesses and
+   report accidental structural dependencies without adding release overhead.
+   Compare exact serial and staged trajectories across different host pool sizes.
 
-The existing measurements cover steady integer movement. The mixed workload
-and graph checks are correctness tests. No timing claims are made for them.
+Timing results apply only to their recorded scene and host. Correctness gates
+do not establish a performance ranking.
