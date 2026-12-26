@@ -1,0 +1,9 @@
+namespace movement.wasi
+
+/// A fixed input and deterministic output for a single-thread WASI runner.
+pub fn main() fails { std.sys.IoError, movement.InvalidScene } {
+    provide { std.sys.Host } {
+        let d = movement.simulate(1025, 7, 64)?
+        std.sys.Stdio.write_out("${d.count} ${d.matched} ${d.x} ${d.y} ${d.squared}\n")?
+    }
+}

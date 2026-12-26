@@ -43,12 +43,13 @@ The plan, in this order:
 - [ ] **Parallel execution:** run disjoint work with a host scheduler and verify results against the serial path.
 - [ ] **Relations:** parents, owners and any other pair, and prefabs.
 - [ ] **Replays:** the same order on every run for who asks for it, snapshots, and going back to one.
-- [ ] **No window needed:** a server runs the same world as a client.
+- [x] **No window needed:** a [fixed-step movement example](examples/movement/README.md) with an independent model.
 
 ## How we will know that it is right
 
 Check shared behavior against Flecs, document deliberate differences, and compare the same scenes
 with Flecs, EnTT and Bevy. Verify the results before comparing timings.
+See the [checked comparison runner](benchmarks/reference/README.md).
 
 ## The family
 

@@ -27,6 +27,11 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test --release
+      - name: Check the release movement example against the scalar model
+        run: |
+          mkdir -p target
+          blood build movement.main --release -o target/becs-movement
+          python3 benchmarks/reference/run.py --becs target/becs-movement --only becs --repeat 1
 
   windows:
     name: test on Windows

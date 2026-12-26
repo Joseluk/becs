@@ -1,0 +1,32 @@
+namespace movement
+
+priv fn argument(s: str, limit: u64) -> u64 fails { InvalidScene } {
+    let n = 0u64
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 48 || c > 57 { fail InvalidScene {} }
+        n = n * 10 + (c - 48).to_u64()
+        if n > limit { fail InvalidScene {} }
+    }
+    if n == 0 { fail InvalidScene {} }
+    n
+}
+
+/// Run the same protocol as benchmarks/reference. Keep time outside the simulation.
+pub fn main() fails { std.sys.IoError, InvalidScene } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { fail InvalidScene {} }
+        let n = argument(args[0], 1000000)?
+        let ticks = argument(args[1], 10000)?
+        let start = std.perf.now_ns()
+        let scene = build(n)?
+        let built = std.perf.now_ns()
+        for _ in 0..ticks { step(mut scene, 1024) }
+        let end = std.perf.now_ns()
+        let d = digest(mut scene)?
+        let build_ns = built - start
+        let step_ns = end - built
+        std.sys.Stdio.write_out("$n $ticks ${d.matched} ${d.x} ${d.y} ${d.squared} $build_ns $step_ns\n")?
+    }
+}

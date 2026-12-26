@@ -27,16 +27,21 @@ after changing the clients or pins.
 
 Pass the path to a separately built becs executable to include it last in
 each round, or select just one program. The runner never builds becs.
+Use `target/becs-movement.exe` on Windows. Set the environment variable
+`BECS_MOVEMENT` to that path to include it in the protocol tests as well.
 
 ```sh
-python benchmarks/reference/run.py --becs path/to/becs-movement
-python benchmarks/reference/run.py 5 2 --only becs --becs path/to/becs-movement
+blood build movement.main --release -o target/becs-movement
+python benchmarks/reference/run.py --becs target/becs-movement
+python benchmarks/reference/run.py 5 2 --only becs --becs target/becs-movement
 python benchmarks/reference/run.py --only flecs --build --repeat 1
+python benchmarks/reference/run.py --becs target/becs-movement --csv --repeat 5
 ```
 
 By default the runner starts three rounds of fresh processes, one at a time
 in Flecs, EnTT, Bevy order, with 100000 entities and 120 passes. It writes
 the round and name to stderr and the checked raw rows to stdout in that order.
+With `--csv` the output includes a header, round numbers and program names.
 The Python model computes each final position directly from its initial value
 and total displacement. A malformed row, wrong count or sum, negative time or
 failed process stops the run. The tests cover the limits of each argument
@@ -86,6 +91,9 @@ when reproducing a run.
   [Apache 2.0](https://github.com/bevyengine/bevy/blob/v0.18.1/LICENSE-APACHE))
   uses Rust bundles and a reusable query state with normal change tracking.
   Only the `std` feature is requested, with default features disabled.
+- [becs](../../examples/movement/scene.blood) uses Blood release mode, packed
+  signed coordinate pairs in 64-bit columns and a cached query. Each callback
+  borrows up to 1024 positions exclusively and reads the matching velocities.
 
 [run.py](run.py) pins the C and C++ files by commit and checks their SHA-256
 on each build, including cache hits. [Cargo.lock](Cargo.lock) records the

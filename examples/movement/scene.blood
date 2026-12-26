@@ -1,0 +1,103 @@
+namespace movement
+
+// Two signed coordinates fit in one table word on every target.
+@derive(Copy, Eq, Show)
+priv struct Vector {
+    x: i32
+    y: i32
+}
+
+impl becs.Word for Vector {
+    fn pack(v: Vector) -> u64 {
+        v.x.to_u32().to_u64() | (v.y.to_u32().to_u64() << 32)
+    }
+
+    fn unpack(bits: u64) -> Vector {
+        Vector { x: bits.to_i32(), y: (bits >> 32).to_i32() }
+    }
+}
+
+priv struct Scene {
+    world: becs.World
+    position: becs.Component
+    velocity: becs.Component
+    movers: becs.Query
+}
+
+@derive(Copy, Eq, Show)
+pub struct Digest {
+    pub count: u64
+    pub matched: u64
+    pub x: i64
+    pub y: i64
+    pub squared: i64
+}
+
+@derive(Copy, Show)
+pub struct InvalidScene {}
+
+priv fn build(n: u64) -> Scene fails { InvalidScene } {
+    if n == 0 || n > 1000000 { fail InvalidScene {} }
+    let world = becs.World.with_limit(n.to_u32())
+    let position = world.key<Vector>(.Table)
+    let velocity = world.key<Vector>(.Table)
+    for i in 0..n {
+        let .Some(e) = world.spawn() else { fail InvalidScene {} }
+        let p = Vector { x: (i % 1024).to_i32(), y: (i % 257).to_i32() }
+        if !position.set(mut world, e, p) { fail InvalidScene {} }
+        if i % 4 != 0 {
+            let v = Vector { x: (i % 7).to_i32() - 3, y: (i % 11).to_i32() - 5 }
+            if !velocity.set(mut world, e, v) { fail InvalidScene {} }
+        }
+    }
+    let movers = world.query(becs.Filter.new().with(position.component()).with(velocity.component()))
+    Scene {
+        world: move world, position: position.component(), velocity: velocity.component()
+        movers: move movers
+    }
+}
+
+priv fn step(mut scene: Scene, size: u64) -> u64 {
+    let velocity = scene.velocity
+    scene.world.update(scene.movers, scene.position, size) { b, mut positions =>
+        if b.column(velocity) is .Some(speeds) {
+            for i in 0..positions.len() {
+                let p: Vector = becs.Word.unpack(positions[i])
+                let v: Vector = becs.Word.unpack(speeds[i])
+                positions[i] = (Vector { x: p.x + v.x, y: p.y + v.y }).pack()
+            }
+        }
+    }
+}
+
+priv fn digest(mut scene: Scene) -> Digest fails { InvalidScene } {
+    let position = scene.position
+    let all = scene.world.query(becs.Filter.new().with(position))
+    let matched = scene.world.count(scene.movers)
+    let x = 0i64
+    let y = 0i64
+    let squared = 0i64
+    let count = scene.world.each(all, 1024) { b =>
+        if b.column(position) is .Some(values) {
+            for bits in values {
+                let p: Vector = becs.Word.unpack(bits)
+                let px = p.x.to_i64()
+                let py = p.y.to_i64()
+                x += px
+                y += py
+                squared += px * px + py * py
+            }
+        }
+    }
+    scene.world.release_query(all)
+    if count != scene.world.len() { fail InvalidScene {} }
+    Digest { count, matched, x, y, squared }
+}
+
+/// A clock-free fixed-step run. These bounds keep all coordinate and sum arithmetic in range.
+pub fn simulate(n: u64, ticks: u64, size: u64) -> Digest fails { InvalidScene } {
+    if ticks == 0 || ticks > 10000 || size == 0 { fail InvalidScene {} }
+    let scene = build(n)?
+    for _ in 0..ticks { step(mut scene, size) }
+    digest(mut scene)?
+}

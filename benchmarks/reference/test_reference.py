@@ -1,6 +1,7 @@
 """Run with python benchmarks/reference/test_reference.py after --build."""
 
 from io import BytesIO
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -8,6 +9,10 @@ import unittest
 from unittest.mock import patch
 
 import run
+
+
+if "BECS_MOVEMENT" in os.environ:
+    run.PROGRAMS["becs"] = Path(os.environ["BECS_MOVEMENT"]).resolve(strict=True)
 
 
 class RunnerTests(unittest.TestCase):
@@ -56,7 +61,7 @@ class ProgramTests(unittest.TestCase):
                      ["-1", "2"], ["1", "2x"], ["1000001", "1"], ["1", "10001"]):
             for name, path in run.PROGRAMS.items():
                 with self.subTest(name=name, args=args):
-                    result = subprocess.run([path, *args], stdout=subprocess.PIPE)
+                    result = subprocess.run([path, *args], capture_output=True)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, b"")
 

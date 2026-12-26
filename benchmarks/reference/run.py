@@ -99,6 +99,7 @@ def main():
     parser.add_argument("--build", action="store_true", help="fetch, verify and build references first")
     parser.add_argument("--becs", type=Path, help="also check this existing becs executable")
     parser.add_argument("--only", choices=[*PROGRAMS, "becs"], help="select one program")
+    parser.add_argument("--csv", action="store_true", help="prefix checked rows with round and name")
     args = parser.parse_args()
     if not (1 <= args.n <= 1_000_000 and 1 <= args.t <= 10_000 and args.repeat > 0):
         parser.error("require 1 <= N <= 1000000, 1 <= T <= 10000 and positive --repeat")
@@ -117,11 +118,14 @@ def main():
             parser.error(f"missing executable {path}. Build references with --build.")
 
     expected = model(args.n, args.t)
+    if args.csv:
+        print("round,program,n,ticks,matched,sum_x,sum_y,sum_squared_xy,build_ns,step_ns")
     for sample in range(1, args.repeat + 1):
         for name, path in programs.items():
             print(f"{sample}/{args.repeat} {name}", file=sys.stderr, flush=True)
             raw = subprocess.check_output([path, str(args.n), str(args.t)])
-            print(checked_row(raw, expected), flush=True)
+            row = checked_row(raw, expected)
+            print(f"{sample},{name}," + row.replace(" ", ",") if args.csv else row, flush=True)
 
 
 if __name__ == "__main__":

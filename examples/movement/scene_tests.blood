@@ -1,0 +1,60 @@
+namespace movement
+
+// Compute each result once from displacement. This model has no ECS or time loop.
+priv fn reference(n: u64, ticks: u64) -> Digest {
+    let d = Digest { count: n, matched: 0, x: 0, y: 0, squared: 0 }
+    for i in 0..n {
+        let x = (i % 1024).to_i64()
+        let y = (i % 257).to_i64()
+        if i % 4 != 0 {
+            x += ticks.to_i64() * ((i % 7).to_i64() - 3)
+            y += ticks.to_i64() * ((i % 11).to_i64() - 5)
+            d.matched += 1
+        }
+        d.x += x
+        d.y += y
+        d.squared += x * x + y * y
+    }
+    d
+}
+
+test "movement includes stationary rows and is independent of batch size" {
+    for n in [1u64, 2, 4, 5, 79, 257, 1025] {
+        let expected = reference(n, 7)
+        for size in [1u64, 7, 64, 1024, std.u64.MAX] {
+            assert simulate(n, 7, size)? == expected
+        }
+    }
+    assert simulate(79, 10000, 13)? == reference(79, 10000)
+}
+
+test "all entities of the reference scene match their signed scalar positions" {
+    let scene = build(1025)?
+    for _ in 0..120 { assert step(mut scene, 17) == 768 }
+    for i in 0u64..1025 {
+        let .Some(e) = becs.Entity.from_parts(i.to_u32() + 1, 1) else {
+            assert false
+            return
+        }
+        let .Some(bits) = scene.world.get(e, scene.position) else {
+            assert false
+            return
+        }
+        let p: Vector = becs.Word.unpack(bits)
+        let ticks = if i % 4 == 0 { 0i32 } else { 120i32 }
+        assert p.x == (i % 1024).to_i32() + ticks * ((i % 7).to_i32() - 3)
+        assert p.y == (i % 257).to_i32() + ticks * ((i % 11).to_i32() - 5)
+    }
+}
+
+test "invalid movement requests fail before simulation" {
+    assert (try simulate(0, 1, 1)).is_err()
+    assert (try simulate(1000001, 1, 1)).is_err()
+    assert (try simulate(1, 0, 1)).is_err()
+    assert (try simulate(1, 10001, 1)).is_err()
+    assert (try simulate(1, 1, 0)).is_err()
+    for arg in ["", "0", "-1", "2x", "10001", "999999999999999999999999"] {
+        assert (try argument(arg, 10000)).is_err()
+    }
+    assert argument("10000", 10000)? == 10000
+}
