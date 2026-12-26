@@ -1,0 +1,70 @@
+namespace becs
+
+// Connected entities are often clustered at low slot numbers. Keep that
+// prefix direct and spill isolated high indices to a map. The prefix grows
+// only in proportion to the high-water number of connected endpoints.
+@derive(Copy)
+priv struct Anchor {
+    generation: u32 = 0
+    chain: Chain = Chain {}
+}
+
+priv struct AdjacencyIndex {
+    direct: Vec<Anchor>
+    spill: Map<u32, Anchor>
+    used: u64
+}
+
+priv fn endpoints() -> AdjacencyIndex {
+    AdjacencyIndex { direct: [], spill: Map.new(), used: 0 }
+}
+
+@inline
+priv fn chain_at(index: AdjacencyIndex, e: Entity) -> Chain {
+    let i = e.slot.to_u64() - 1
+    let a = if i < index.direct.len() {
+        index.direct[i]
+    } else {
+        index.spill.get_cloned(e.slot) ?? Anchor {}
+    }
+    if a.generation == e.version { a.chain } else { Chain {} }
+}
+
+priv fn grow_endpoints(mut index: AdjacencyIndex, length: u64) {
+    let start = index.direct.len()
+    index.direct.reserve(length - start)
+    if index.spill.len() == 0 {
+        for _ in start..length { index.direct.push(Anchor {}) }
+    } else {
+        for i in start..length {
+            let item = index.spill.remove((i + 1).to_u32()) ?? Anchor {}
+            index.direct.push(item)
+        }
+    }
+}
+
+@inline
+priv fn put_chain(mut index: AdjacencyIndex, e: Entity, chain: Chain) {
+    let i = e.slot.to_u64() - 1
+    if i >= index.direct.len() && i < 2 * index.used + 128 {
+        grow_endpoints(mut index, std.num.min((i / 64 + 1) * 64, std.u32.MAX.to_u64()))
+    }
+    let item = Anchor { generation: e.version, chain }
+    if i < index.direct.len() {
+        if index.direct[i].chain.count == 0 { index.used += 1 }
+        index.direct[i] = item
+    } else {
+        if !index.spill.contains(e.slot) { index.used += 1 }
+        index.spill.insert(e.slot, item)
+    }
+}
+
+priv fn drop_chain(mut index: AdjacencyIndex, e: Entity) {
+    let i = e.slot.to_u64() - 1
+    if i < index.direct.len() {
+        index.direct[i] = Anchor {}
+    } else {
+        index.spill.remove(e.slot)
+    }
+    index.used -= 1
+}

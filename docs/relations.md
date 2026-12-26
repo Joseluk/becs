@@ -48,8 +48,12 @@ General tree links in becs are useful even when parent and child have separate
 owners. Reusing an entity index never restores old pairs.
 
 Flecs can store pairs in archetype signatures. Here target churn leaves the
-component tables alone. A hash lookup finds a precise pair, while two linked
-lists per connected entity keep both directions iterable. Removal visits only
+component tables alone. A compact direct index covers common low slot numbers.
+Isolated high endpoints use a map until enough slots become connected.
+Multiple-target links have a pair index. A single exclusive link is its own
+lookup, with a second index only when a source has multiple outgoing edges.
+Retargeting reuses the edge and moves it to the end of both adjacency lists.
+Removal visits only
 incident edges. Lists for different relationship kinds share an endpoint, so
 iteration checks each incident link in the requested direction. Tree validation
 may walk up to the depth of the proposed parent. Edge slots are reused and

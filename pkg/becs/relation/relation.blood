@@ -20,29 +20,31 @@ pub fn World.relation(mut w: World, kind: RelationKind) -> Relation {
 
 pub fn Relation.kind(r: Relation) -> RelationKind { r.kind }
 
-pub fn World.pair_count(w: World) -> u64 { w.graph.lookup.len() }
+pub fn World.pair_count(w: World) -> u64 { w.graph.live }
 
 /// Count all links into e, across relationship kinds. A self-link counts once.
 pub fn World.in_degree(w: World, e: Entity) -> u64 {
-    let .Some(chain) = w.graph.incoming.get_cloned(e) else { return 0 }
-    chain.count
+    chain_at(w.graph.incoming, e).count
 }
 
 /// Count all links out of e, across relationship kinds.
 pub fn World.out_degree(w: World, e: Entity) -> u64 {
-    let .Some(chain) = w.graph.outgoing.get_cloned(e) else { return 0 }
-    chain.count
+    chain_at(w.graph.outgoing, e).count
 }
 
 /// Insert an edge once. Validate the replacement before changing an exclusive edge.
 pub fn World.link(mut w: World, source: Entity, relation: Relation, target: Entity) -> bool {
     if !w.alive(source) || !w.alive(target) || !registered(w.graph, relation) { return false }
     let pair = Pair { source, relation, target }
-    if w.graph.lookup.contains(pair) { return true }
-    if relation.kind == .Tree && forms_cycle(w.graph, source, relation, target) { return false }
-    if relation.kind != .Many {
-        if w.graph.exclusive.get_cloned(Subject { source, relation }) is .Some(old) {
-            remove_pair(mut w.graph, Pair { source, relation, target: old })
+    if relation.kind == .Many {
+        if w.graph.many.contains(pair) { return true }
+    } else {
+        let current = unique_edge(w.graph, source, relation)
+        if current != 0 && w.graph.edges[current - 1].pair.target == target { return true }
+        if relation.kind == .Tree && forms_cycle(w.graph, source, relation, target) { return false }
+        if current != 0 {
+            retarget(mut w.graph, current, target)
+            return true
         }
     }
     insert_pair(mut w.graph, pair)
@@ -51,22 +53,26 @@ pub fn World.link(mut w: World, source: Entity, relation: Relation, target: Enti
 
 pub fn World.unlink(mut w: World, source: Entity, relation: Relation, target: Entity) -> bool {
     if !w.alive(source) || !w.alive(target) { return false }
-    remove_pair(mut w.graph, Pair { source, relation, target })
+    let id = edge_id(w.graph, Pair { source, relation, target })
+    if id == 0 { return false }
+    drop_edge(mut w.graph, id)
+    true
 }
 
 pub fn World.has_pair(w: World, source: Entity, relation: Relation, target: Entity) -> bool {
-    w.graph.lookup.contains(Pair { source, relation, target })
+    edge_id(w.graph, Pair { source, relation, target }) != 0
 }
 
 /// Read a single target for an exclusive or tree relation. Many has no unique target.
 pub fn World.target(w: World, source: Entity, relation: Relation) -> Option<Entity> {
-    w.graph.exclusive.get_cloned(Subject { source, relation })
+    let id = unique_edge(w.graph, source, relation)
+    if id == 0 { return .None }
+    .Some(w.graph.edges[id - 1].pair.target)
 }
 
 /// Visit matching targets once each, in insertion order, without allocating a list.
 pub fn World.each_target(w: World, source: Entity, relation: Relation, visit: Entity -> ()) -> u64 {
-    let .Some(chain) = w.graph.outgoing.get_cloned(source) else { return 0 }
-    let id = chain.first
+    let id = chain_at(w.graph.outgoing, source).first
     let count = 0u64
     while id != 0 {
         let edge = w.graph.edges[id - 1]
@@ -81,8 +87,7 @@ pub fn World.each_target(w: World, source: Entity, relation: Relation, visit: En
 
 /// Visit the reverse links in insertion order.
 pub fn World.each_source(w: World, relation: Relation, target: Entity, visit: Entity -> ()) -> u64 {
-    let .Some(chain) = w.graph.incoming.get_cloned(target) else { return 0 }
-    let id = chain.first
+    let id = chain_at(w.graph.incoming, target).first
     let count = 0u64
     while id != 0 {
         let edge = w.graph.edges[id - 1]

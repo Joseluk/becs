@@ -17,8 +17,8 @@ the same position in a query. Reusing an emptied layout reconstructs its
 columns. The first use of a discarded transition rebuilds its cache entry.
 
 Compaction is synchronous and may temporarily hold old and new storage. Graph
-compaction sorts the live physical positions and remaps links explicitly. The
-time and scratch space depend on live edges. Prefer `trim_empty` when you only
+compaction uses the same canonical edge order as portable checkpoints. The
+time and scratch space depend on connected slots and live edges. Prefer `trim_empty` when you only
 want to release empty tables. Schema cardinality and slot history still matter.
 Unbounded registration of unique schemas can consume unbounded memory.
 

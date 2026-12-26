@@ -38,7 +38,8 @@ priv fn candidates(w: World, plan: Plan, rows: u64) -> Candidates {
                 }
             },
             .Linked { relation, target } => {
-                let .Some(chain) = w.graph.incoming.get_cloned(target) else { return .Empty }
+                let chain = chain_at(w.graph.incoming, target)
+                if chain.count == 0 { return .Empty }
                 if chain.count < best {
                     choice = .Incoming { first: chain.first, relation }
                     best = chain.count

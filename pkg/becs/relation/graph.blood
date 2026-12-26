@@ -34,18 +34,19 @@ priv struct Edge {
 
 priv struct Graph {
     kinds: Vec<RelationKind>
-    lookup: Map<Pair, u64>
-    outgoing: Map<Entity, Chain>
-    incoming: Map<Entity, Chain>
-    exclusive: Map<Subject, Entity>
+    outgoing: AdjacencyIndex
+    incoming: AdjacencyIndex
+    many: Map<Pair, u64>
+    exclusive: Map<Subject, u64>
     edges: Vec<Edge>
+    live: u64
     free: u64
 }
 
 priv fn new_graph() -> Graph {
     Graph {
-        kinds: [], lookup: Map.new(), outgoing: Map.new(), incoming: Map.new()
-        exclusive: Map.new(), edges: [], free: 0
+        kinds: [], outgoing: endpoints(), incoming: endpoints()
+        many: Map.new(), exclusive: Map.new(), edges: [], live: 0, free: 0
     }
 }
 
@@ -53,9 +54,33 @@ priv fn registered(g: Graph, r: Relation) -> bool {
     r.id < g.kinds.len() && g.kinds[r.id] == r.kind
 }
 
+priv fn subject(pair: Pair) -> Subject { Subject { source: pair.source, relation: pair.relation } }
+
+// A source with a single link already identifies its exclusive edge. Index
+// (source, relation) only while a second outgoing link makes that ambiguous.
+@inline
+priv fn unique_edge(g: Graph, source: Entity, r: Relation) -> u64 {
+    if r.kind == .Many { return 0 }
+    let chain = chain_at(g.outgoing, source)
+    if chain.count == 0 { return 0 }
+    if chain.count == 1 {
+        if g.edges[chain.first - 1].pair.relation == r { return chain.first }
+        return 0
+    }
+    g.exclusive.get_cloned(Subject { source, relation: r }) ?? 0
+}
+
+@inline
+priv fn edge_id(g: Graph, pair: Pair) -> u64 {
+    if pair.relation.kind == .Many { return g.many.get_cloned(pair) ?? 0 }
+    let id = unique_edge(g, pair.source, pair.relation)
+    if id != 0 && g.edges[id - 1].pair.target == pair.target { return id }
+    0
+}
+
 priv fn insert_pair(mut g: Graph, pair: Pair) {
-    let outgoing = g.outgoing.get_cloned(pair.source) ?? Chain {}
-    let incoming = g.incoming.get_cloned(pair.target) ?? Chain {}
+    let outgoing = chain_at(g.outgoing, pair.source)
+    let incoming = chain_at(g.incoming, pair.target)
     let edge = Edge { pair, prev_out: outgoing.last, prev_in: incoming.last }
     let id = g.free
     if id == 0 {
@@ -64,6 +89,15 @@ priv fn insert_pair(mut g: Graph, pair: Pair) {
     } else {
         g.free = g.edges[id - 1].next_out
         g.edges[id - 1] = edge
+    }
+    if outgoing.count == 1 {
+        let old = g.edges[outgoing.first - 1].pair
+        if old.relation.kind != .Many { g.exclusive.insert(subject(old), outgoing.first) }
+    }
+    if pair.relation.kind == .Many {
+        g.many.insert(pair, id)
+    } else if outgoing.count > 0 {
+        g.exclusive.insert(subject(pair), id)
     }
     if outgoing.last == 0 {
         outgoing.first = id
@@ -79,26 +113,23 @@ priv fn insert_pair(mut g: Graph, pair: Pair) {
     incoming.last = id
     outgoing.count += 1
     incoming.count += 1
-    g.outgoing.insert(pair.source, outgoing)
-    g.incoming.insert(pair.target, incoming)
-    g.lookup.insert(pair, id)
-    if pair.relation.kind != .Many {
-        g.exclusive.insert(Subject { source: pair.source, relation: pair.relation }, pair.target)
-    }
+    put_chain(mut g.outgoing, pair.source, outgoing)
+    put_chain(mut g.incoming, pair.target, incoming)
+    g.live += 1
 }
 
 priv fn detach(
-    mut chains: Map<Entity, Chain>, mut edges: Vec<Edge>, e: Entity, prev: u64, next: u64, incoming: bool
+    mut chains: AdjacencyIndex, mut edges: Vec<Edge>, e: Entity, prev: u64, next: u64, incoming: bool
 ) {
     if prev == 0 && next == 0 {
-        chains.remove(e)
+        drop_chain(mut chains, e)
         return
     }
-    let chain = chains.get_cloned(e) ?? Chain {}
+    let chain = chain_at(chains, e)
     if prev == 0 { chain.first = next }
     if next == 0 { chain.last = prev }
     chain.count -= 1
-    chains.insert(e, chain)
+    put_chain(mut chains, e, chain)
     if prev != 0 {
         if incoming { edges[prev - 1].next_in = next } else { edges[prev - 1].next_out = next }
     }
@@ -107,47 +138,93 @@ priv fn detach(
     }
 }
 
-priv fn remove_pair(mut g: Graph, pair: Pair) -> bool {
-    let .Some(id) = g.lookup.remove(pair) else { return false }
+// Reuse the exclusive edge and its subject index. Move it to the tail in
+// both directions, exactly as if unlinked and reinserted.
+priv fn retarget(mut g: Graph, id: u64, target: Entity) {
+    let old = g.edges[id - 1]
+    detach(mut g.incoming, mut g.edges, old.pair.target, old.prev_in, old.next_in, true)
+    let incoming = chain_at(g.incoming, target)
+    if incoming.last == 0 {
+        incoming.first = id
+    } else {
+        g.edges[incoming.last - 1].next_in = id
+    }
+    g.edges[id - 1].pair.target = target
+    g.edges[id - 1].prev_in = incoming.last
+    g.edges[id - 1].next_in = 0
+    incoming.last = id
+    incoming.count += 1
+    put_chain(mut g.incoming, target, incoming)
+    if old.next_out == 0 { return }
+    let source = old.pair.source
+    let outgoing = chain_at(g.outgoing, source)
+    if old.prev_out == 0 {
+        outgoing.first = old.next_out
+    } else {
+        g.edges[old.prev_out - 1].next_out = old.next_out
+    }
+    g.edges[old.next_out - 1].prev_out = old.prev_out
+    g.edges[outgoing.last - 1].next_out = id
+    g.edges[id - 1].prev_out = outgoing.last
+    g.edges[id - 1].next_out = 0
+    outgoing.last = id
+    put_chain(mut g.outgoing, source, outgoing)
+}
+
+priv fn drop_edge(mut g: Graph, id: u64) {
     let edge = g.edges[id - 1]
+    let pair = edge.pair
+    let degree = chain_at(g.outgoing, pair.source).count
+    if pair.relation.kind == .Many {
+        g.many.remove(pair)
+    } else if degree > 1 {
+        g.exclusive.remove(subject(pair))
+    }
+    if degree == 2 {
+        let remaining = if edge.prev_out == 0 { edge.next_out } else { edge.prev_out }
+        let other = g.edges[remaining - 1].pair
+        if other.relation.kind != .Many { g.exclusive.remove(subject(other)) }
+    }
     detach(mut g.outgoing, mut g.edges, pair.source, edge.prev_out, edge.next_out, false)
     detach(mut g.incoming, mut g.edges, pair.target, edge.prev_in, edge.next_in, true)
-    if pair.relation.kind != .Many {
-        g.exclusive.remove(Subject { source: pair.source, relation: pair.relation })
-    }
     g.edges[id - 1].next_out = g.free
     g.free = id
-    true
+    g.live -= 1
 }
 
 priv fn detach_entity(mut g: Graph, e: Entity) {
-    if g.lookup.len() == 0 { return }
-    // Read each new head. Self-links disappear from both chains at once.
-    while g.outgoing.get_cloned(e) is .Some(chain) {
-        let pair = g.edges[chain.first - 1].pair
-        remove_pair(mut g, pair)
+    if g.live == 0 { return }
+    // A self-link disappears from both chains at once.
+    let id = chain_at(g.outgoing, e).first
+    while id != 0 {
+        let next = g.edges[id - 1].next_out
+        drop_edge(mut g, id)
+        id = next
     }
-    while g.incoming.get_cloned(e) is .Some(chain) {
-        let pair = g.edges[chain.first - 1].pair
-        remove_pair(mut g, pair)
+    id = chain_at(g.incoming, e).first
+    while id != 0 {
+        let next = g.edges[id - 1].next_in
+        drop_edge(mut g, id)
+        id = next
     }
 }
 
 priv fn forms_cycle(g: Graph, source: Entity, relation: Relation, target: Entity) -> bool {
     if source == target { return true }
-    if !g.incoming.contains(source) { return false }
+    if chain_at(g.incoming, source).count == 0 { return false }
     let current = target
-    while g.exclusive.get_cloned(Subject { source: current, relation }) is .Some(parent) {
-        if parent == source { return true }
-        current = parent
+    while true {
+        let id = unique_edge(g, current, relation)
+        if id == 0 { return false }
+        current = g.edges[id - 1].pair.target
+        if current == source { return true }
     }
     false
 }
 
 priv fn has_target(g: Graph, source: Entity, relation: Relation) -> bool {
-    if relation.kind != .Many { return g.exclusive.contains(Subject { source, relation }) }
-    let .Some(chain) = g.outgoing.get_cloned(source) else { return false }
-    let id = chain.first
+    if relation.kind != .Many { return unique_edge(g, source, relation) != 0 }
+    let id = chain_at(g.outgoing, source).first
     while id != 0 {
         let edge = g.edges[id - 1]
         if edge.pair.relation == relation { return true }

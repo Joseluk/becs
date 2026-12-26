@@ -1,0 +1,37 @@
+namespace becs
+
+// Recover an insertion sequence from both adjacency orders. An edge becomes
+// ready as soon as the last of its distinct predecessors has been emitted.
+// This is shared by graph repacking and portable checkpoints.
+priv fn make_ready(mut ready: Vec<u64>, mut seen: Set<u64>, g: Graph, id: u64) {
+    if id == 0 { return }
+    let edge = g.edges[id - 1]
+    if edge.prev_in == 0 || edge.prev_out == 0 || edge.prev_in == edge.prev_out || !seen.insert(id) {
+        ready.push(id)
+    }
+}
+
+priv fn edge_order(g: Graph) -> Vec<u64> {
+    let ready = Vec.with_capacity<u64>(g.live)
+    if g.live == 0 { return move ready }
+    for a in g.outgoing.direct {
+        let id = a.chain.first
+        if id != 0 && g.edges[id - 1].prev_in == 0 { ready.push(id) }
+    }
+    for a in g.outgoing.spill.values_view() {
+        let id = a.chain.first
+        if g.edges[id - 1].prev_in == 0 { ready.push(id) }
+    }
+    ready.sort_unstable_by { a, b =>
+        g.edges[a - 1].pair.source.slot.cmp(g.edges[b - 1].pair.source.slot)
+    }
+    let seen = Set.new<u64>()
+    let i = 0u64
+    while i < ready.len() {
+        let e = g.edges[ready[i] - 1]
+        make_ready(mut ready, mut seen, g, e.next_out)
+        if e.next_in != e.next_out { make_ready(mut ready, mut seen, g, e.next_in) }
+        i += 1
+    }
+    move ready
+}

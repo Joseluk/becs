@@ -1,0 +1,111 @@
+namespace becs
+
+test "isolated high endpoints promote into the direct range without losing their chains" {
+    let w = World.new()
+    let owner = w.relation(.Exclusive)
+    let other = w.relation(.Many)
+    let ids = Vec.with_capacity<Entity>(1025)
+    for _ in 0..1025 { ids.push(spawn_one(mut w)) }
+    let high = ids[900]
+    let low = ids[0]
+    assert w.link(high, owner, high)
+    assert w.link(high, other, low)
+    assert w.graph.outgoing.direct.is_empty() && w.graph.outgoing.spill.len() == 1
+    assert w.graph.incoming.spill.len() == 1
+    for i in 0u64..960 {
+        if i != 900 { assert w.link(ids[i], owner, ids[(i + 1) % 960]) }
+    }
+    assert w.graph.outgoing.spill.len() == 0 && w.graph.incoming.spill.len() == 0
+    assert w.target(high, owner) == .Some(high)
+    assert w.has_pair(high, other, low) && w.out_degree(high) == 2 && w.in_degree(high) == 2
+    assert w.unlink(high, other, low)
+    assert w.graph.exclusive.len() == 0
+    assert w.despawn(high)
+    let next = spawn_one(mut w)
+    assert next.index() == high.index()
+    assert w.link(next, owner, low)
+    assert !w.has_pair(high, owner, low) && w.target(high, owner).is_none()
+    assert w.in_degree(high) == 0 && w.out_degree(high) == 0
+    assert w.target(next, owner) == .Some(low)
+}
+
+test "exclusive edges move to the tail and survive index promotion and demotion" {
+    let w = World.new()
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    let one = w.relation(.Exclusive)
+    let two = w.relation(.Tree)
+    let many = w.relation(.Many)
+    assert w.link(a, one, b)
+    assert w.graph.exclusive.len() == 0
+    assert w.link(a, two, c)
+    assert w.graph.exclusive.len() == 2
+    assert w.link(a, many, d)
+    assert w.link(d, one, c)
+    let count = w.stats().edge_slots
+    assert w.link(a, one, c)
+    assert w.stats().edge_slots == count
+    let list = Vec.new<Entity>()
+    w.each_source(one, c) { e => list.push(e) }
+    assert list.len() == 2 && list[0] == d && list[1] == a
+    assert !w.has_pair(a, one, b) && !w.unlink(a, one, b)
+    assert w.target(a, two) == .Some(c)
+    assert w.link(a, two, b)
+    assert !w.link(b, two, a)
+    let image = w.checkpoint(11, CheckpointLimits {})?
+    w.compact()
+    assert w.checkpoint(11, CheckpointLimits {})? == image
+    assert w.unlink(a, one, c) && w.unlink(a, many, d)
+    assert w.graph.exclusive.len() == 0 && w.target(a, two) == .Some(b)
+    assert w.despawn(b)
+    assert w.out_degree(a) == 0 && w.pair_count() == 1
+}
+
+test "mixed relations retain canonical graphs through retargeting, deletion and reload" (seed: u64) {
+    let state = seed
+    let w = World.with_limit(257)
+    let one = w.relation(.Exclusive)
+    let two = w.relation(.Exclusive)
+    let parent = w.relation(.Tree)
+    let many = w.relation(.Many)
+    let keys: [Relation; 4] = [one, two, parent, many]
+    let ids = Vec.with_capacity<Entity>(257)
+    for _ in 0..257 { ids.push(spawn_one(mut w)) }
+    for _ in 0..8 {
+        for _ in 0..384 {
+            let i = draw(mut state, ids.len())
+            let e = ids[i]
+            let target = ids[draw(mut state, ids.len())]
+            let r = keys[draw(mut state, keys.len())]
+            let op = draw(mut state, 12)
+            if op == 0 {
+                assert w.despawn(e)
+                ids[i] = spawn_one(mut w)
+                assert w.in_degree(e) == 0 && w.out_degree(e) == 0
+            } else if op < 3 {
+                let present = w.has_pair(e, r, target)
+                assert w.unlink(e, r, target) == present
+            } else {
+                let result = w.link(e, r, target)
+                if result {
+                    assert w.has_pair(e, r, target)
+                    if r.kind() != .Many { assert w.target(e, r) == .Some(target) }
+                } else {
+                    assert r == parent
+                }
+            }
+        }
+        let limits = CheckpointLimits {}
+        let data = w.checkpoint(99, limits)?
+        let restored = World.from_checkpoint(data, 99, limits)?
+        let saved = w.snapshot().into_world()
+        w.compact()
+        assert w.checkpoint(99, limits)? == data && restored.checkpoint(99, limits)? == data
+        for r in keys {
+            compare_adjacency(w, saved, ids, r)
+            compare_adjacency(restored, saved, ids, r)
+        }
+    }
+}

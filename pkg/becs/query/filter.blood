@@ -200,11 +200,11 @@ priv fn matches_row(f: Filter, t: Table, pools: Vec<Sparse>, graph: Graph, row: 
             .Present(c) => find_change(t, pools, row, c).is_some(),
             .Absent(c) => find_change(t, pools, row, c).is_none(),
             .Linked { relation, target } => {
-                graph.lookup.contains(Pair { source: t.entities[row], relation, target })
+                edge_id(graph, Pair { source: t.entities[row], relation, target }) != 0
             },
             .Related(r) => has_target(graph, t.entities[row], r),
             .NotLinked { relation, target } => {
-                !graph.lookup.contains(Pair { source: t.entities[row], relation, target })
+                edge_id(graph, Pair { source: t.entities[row], relation, target }) == 0
             },
             .Unrelated(r) => !has_target(graph, t.entities[row], r),
             .Any(i) => any_on_entity(f.alternatives[i], t, pools, row),

@@ -1,54 +1,9 @@
 namespace becs
 
-@derive(Copy)
-priv struct CheckpointHeads {
-    outgoing: u64 = 0
-    incoming: u64 = 0
-}
-
-// An insertion must follow both its neighbors. Emit a linear extension of
-// these two orders, so a single append-only stream rebuilds both exactly.
-// Queue ties start in slot order, then outgoing before incoming. Neither
-// map order nor the size and reuse history of the edge arena is observable.
 priv fn checkpoint_edges(w: World) -> Vec<u64> fails { CheckpointError } {
-    if w.pair_count() == 0 { return [] }
-    let g = w.graph
-    let heads = Vec.filled(w.slots.len(), CheckpointHeads {})
-    for chain in g.outgoing.values_view() {
-        let e = g.edges[chain.first - 1].pair.source
-        heads[e.index().to_u64() - 1].outgoing = chain.first
-    }
-    for chain in g.incoming.values_view() {
-        let e = g.edges[chain.first - 1].pair.target
-        heads[e.index().to_u64() - 1].incoming = chain.first
-    }
-    let ready = Vec.with_capacity<u64>(w.pair_count())
-    for head in heads {
-        if head.outgoing != 0 && g.edges[head.outgoing - 1].prev_in == 0 {
-            ready.push(head.outgoing)
-        }
-    }
-    let i = 0u64
-    while i < ready.len() {
-        let edge = g.edges[ready[i] - 1]
-        heads[edge.pair.source.index().to_u64() - 1].outgoing = edge.next_out
-        heads[edge.pair.target.index().to_u64() - 1].incoming = edge.next_in
-        if edge.next_out != 0 {
-            let target = g.edges[edge.next_out - 1].pair.target
-            if heads[target.index().to_u64() - 1].incoming == edge.next_out {
-                ready.push(edge.next_out)
-            }
-        }
-        if edge.next_in != 0 && edge.next_in != edge.next_out {
-            let source = g.edges[edge.next_in - 1].pair.source
-            if heads[source.index().to_u64() - 1].outgoing == edge.next_in {
-                ready.push(edge.next_in)
-            }
-        }
-        i += 1
-    }
-    if ready.len() != w.pair_count() { fail .Malformed }
-    move ready
+    let order = edge_order(w.graph)
+    if order.len() != w.pair_count() { fail .Malformed }
+    move order
 }
 
 // Tree edges have at most one successor for their own relation. Color each
@@ -65,8 +20,8 @@ priv fn check_checkpoint_trees(g: Graph) fails { CheckpointError } {
             color[current] = 1
             path.push(current)
             let source = g.edges[current].pair.target
-            let .Some(target) = g.exclusive.get_cloned(Subject { source, relation }) else { break }
-            let .Some(id) = g.lookup.get_cloned(Pair { source, relation, target }) else { fail .Malformed }
+            let id = unique_edge(g, source, relation)
+            if id == 0 { break }
             current = id - 1
         }
         for id in path { color[id] = 2 }
@@ -80,14 +35,13 @@ priv fn read_checkpoint_graph(
     if count == 0 { return }
     // The header has already charged all triples against actual input bytes.
     w.graph.edges.reserve(count)
-    w.graph.lookup.reserve(count)
     for _ in 0..count {
         let source = checkpoint_entity(w, read32(mut r)?)?
         let .Some(relation) = w.relation_at(read32(mut r)?.to_u64()) else { fail .Malformed }
         let target = checkpoint_entity(w, read32(mut r)?)?
         let pair = Pair { source, relation, target }
-        if w.graph.lookup.contains(pair) { fail .Malformed }
-        if relation.kind != .Many && w.graph.exclusive.contains(Subject { source, relation }) {
+        if edge_id(w.graph, pair) != 0 { fail .Malformed }
+        if relation.kind != .Many && unique_edge(w.graph, source, relation) != 0 {
             fail .Malformed
         }
         insert_pair(mut w.graph, pair)

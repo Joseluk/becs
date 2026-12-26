@@ -35,7 +35,7 @@ pub fn World.trim_empty(mut w: World) {
             p.spare = []
         }
     }
-    if w.graph.lookup.len() == 0 { reset_empty_graph(mut w.graph) }
+    if w.graph.live == 0 { reset_empty_graph(mut w.graph) }
 }
 
 /// Reclaim slack at a phase boundary. This can temporarily hold old and new
