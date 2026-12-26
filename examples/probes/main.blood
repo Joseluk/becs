@@ -1,0 +1,48 @@
+namespace probes
+
+@derive(Copy, Show)
+priv struct BadInput {}
+
+@derive(Copy, Show)
+priv struct Mismatch {}
+
+@derive(Copy, Eq)
+priv enum Probe { Changed, Added, Sparse, Pairs, Ordered, Empty }
+
+priv fn parse_probe(name: str) -> Probe fails { BadInput } {
+    if name == "changed" { return .Changed }
+    if name == "added" { return .Added }
+    if name == "sparse" { return .Sparse }
+    if name == "pairs" { return .Pairs }
+    if name == "ordered" { return .Ordered }
+    if name == "empty" { return .Empty }
+    fail BadInput {}
+}
+
+priv fn number(value: str, min: u64, max: u64) -> u64 fails { BadInput } {
+    let n = 0u64
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c < 48 || c > 57 { fail BadInput {} }
+        n = n * 10 + (c - 48).to_u64()
+        if n > max { fail BadInput {} }
+    }
+    if n < min { fail BadInput {} }
+    n
+}
+
+pub fn main() fails { BadInput, Mismatch, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 { fail BadInput {} }
+        let scenario = parse_probe(args[0])?
+        let n = number(args[1], 256, 1048576)?
+        let passes = number(args[2], 1, 100000)?
+        let scene = prepare(scenario, n)?
+        let start = std.perf.now_ns()
+        let result = measure(mut scene, scenario, passes)?
+        let ns = std.perf.now_ns() - start
+        verify(scene, scenario, passes, result)?
+        std.sys.Stdio.write_out("$n $passes ${result.rows} ${result.sum} $ns\n")?
+    }
+}

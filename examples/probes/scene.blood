@@ -1,0 +1,133 @@
+namespace probes
+
+priv struct Scene {
+    w: becs.World
+    ids: Vec<becs.Entity>
+    key: becs.Component
+    rare: becs.Component
+    follows: becs.Relation
+    query: becs.Query
+}
+
+@derive(Copy, Eq, Show)
+priv struct Totals {
+    rows: u64 = 0
+    sum: u64 = 0
+}
+
+priv fn prepare(probe: Probe, n: u64) -> Scene fails { Mismatch } {
+    let w = becs.World.with_limit(n.to_u32())
+    let key = w.register(.Table)
+    let rare = w.register_words(.Sparse, 0)
+    let follows = w.relation(.Many)
+    let layouts = Vec.new<becs.Layout>()
+    let .Some(base) = w.layout([key]) else { fail Mismatch {} }
+    layouts.push(move base)
+    let extra = match probe {
+        .Ordered => 15u64,
+        .Empty => n / 128,
+        _ => 0u64,
+    }
+    for _ in 0..extra {
+        let tag = w.register_words(.Table, 0)
+        let .Some(layout) = w.layout([key, tag]) else { fail Mismatch {} }
+        layouts.push(move layout)
+    }
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    for i in 0..n {
+        let layout = if probe == .Ordered { i % 16 } else { 0u64 }
+        let .Some(e) = w.spawn_in(layouts[layout], [i]) else { fail Mismatch {} }
+        ids.push(e)
+        if i % 128 == 0 {
+            if probe == .Sparse { assert w.add(e, rare) }
+            if probe == .Pairs { assert w.link(e, follows, ids[0]) }
+        }
+    }
+    let filter = match probe {
+        .Changed => becs.Filter.new().changed(key, 0),
+        .Added => becs.Filter.new().added(key, 0),
+        .Sparse => becs.Filter.new().with(key).with(rare),
+        .Pairs => becs.Filter.new().with(key).pair(follows, ids[0]),
+        .Ordered | .Empty => becs.Filter.new().with(key),
+    }
+    let query = w.query(move filter)
+    Scene { w: move w, ids: move ids, key, rare, follows, query: move query }
+}
+
+priv fn measure(mut scene: Scene, probe: Probe, passes: u64) -> Totals fails { Mismatch } {
+    let total = Totals {}
+    let n = scene.ids.len()
+    let key = scene.key
+    for pass in 0..passes {
+        let at = (pass * 7919) % n
+        let e = scene.ids[at]
+        match probe {
+            .Changed | .Added => {
+                let cursor = scene.w.version()
+                if probe == .Added { assert scene.w.remove(e, key) }
+                assert scene.w.set(e, key, pass + 1)
+                assert scene.w.since(scene.query, cursor)
+                let rows = scene.w.each(scene.query, 256) { batch =>
+                    if batch.column(key) is .Some(data) {
+                        for value in data { total.sum += value }
+                    }
+                }
+                total.rows += rows
+            },
+            .Ordered => {
+                assert scene.w.remove(e, key) && scene.w.set(e, key, at)
+                let ids = scene.w.ordered(scene.query)
+                if ids.len() != n { fail Mismatch {} }
+                total.rows += ids.len()
+                total.sum += ids[at].index().to_u64()
+            },
+            .Sparse | .Pairs | .Empty => {
+                let extra = pass % 2 == 0
+                let subject = scene.ids[1]
+                if probe == .Sparse {
+                    if extra { assert scene.w.add(subject, scene.rare) }
+                    else { assert scene.w.remove(subject, scene.rare) }
+                } else if probe == .Pairs {
+                    if extra { assert scene.w.link(subject, scene.follows, scene.ids[0]) }
+                    else { assert scene.w.unlink(subject, scene.follows, scene.ids[0]) }
+                } else if extra {
+                    assert scene.w.remove(subject, key)
+                } else {
+                    assert scene.w.set(subject, key, 1)
+                }
+                let rows = scene.w.count(scene.query)
+                total.rows += rows
+                total.sum += rows * (pass + 1)
+            },
+        }
+    }
+    total
+}
+
+priv fn verify(scene: Scene, probe: Probe, passes: u64, got: Totals) fails { Mismatch } {
+    let n = scene.ids.len()
+    let expected = Totals {}
+    for pass in 0..passes {
+        let extra = 1 - pass % 2
+        let rows = match probe {
+            .Changed | .Added => 1u64,
+            .Ordered => n,
+            .Empty => n - extra,
+            .Sparse | .Pairs => (n + 127) / 128 + extra,
+        }
+        expected.rows += rows
+        expected.sum += if probe == .Ordered { (pass * 7919) % n + 1 } else { rows * (pass + 1) }
+    }
+    if expected != got { fail Mismatch {} }
+    if probe == .Ordered && scene.w.ordered(scene.query) != scene.ids { fail Mismatch {} }
+}
+
+test "all query probes preserve their model across non-aligned tails" {
+    for probe in [Probe.Changed, Probe.Added, Probe.Sparse, Probe.Pairs, Probe.Ordered, Probe.Empty] {
+        for passes in [1u64, 2, 19] {
+            let scene = prepare(probe, 1025)?
+            let result = measure(mut scene, probe, passes)?
+            verify(scene, probe, passes, result)?
+        }
+    }
+}
