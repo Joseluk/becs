@@ -1,0 +1,6 @@
+Package {
+    name: "records"
+    src: "."
+    deps: [Dep { name: "becs" }]
+    caps: []
+}

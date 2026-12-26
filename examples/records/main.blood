@@ -1,0 +1,55 @@
+namespace records
+
+@derive(Copy, becs.Record)
+priv struct Transform {
+    x: i64
+    y: i64
+    scale: f32
+}
+
+@derive(Copy, becs.Record)
+priv struct Motion {
+    dx: i32
+    dy: i32
+}
+
+pub fn main() {
+    let world = becs.World.new()
+    let poses = world.record<Transform>(.Table)
+    let motions = world.record<Motion>(.Sparse)
+    let visible = world.query(becs.Filter.new().with(poses.component()))
+    let .Some(a) = world.spawn() else {
+        assert false
+        return
+    }
+    let .Some(b) = world.spawn() else {
+        assert false
+        return
+    }
+    let start = Transform { x: -8, y: 3, scale: 1.5 }
+    assert poses.set(mut world, a, start)
+    assert poses.set(mut world, b, start)
+    assert motions.set(mut world, a, Motion { dx: 4, dy: -7 })
+
+    let count = poses.update(mut world, visible, 64) { batch, row, mut pose =>
+        if batch.record(row, motions) is .Some(motion) {
+            pose.x += motion.dx.to_i64()
+            pose.y += motion.dy.to_i64()
+        }
+        pose.scale *= 2.0
+    }
+
+    assert count == 2
+    let .Some(moved) = poses.get(world, a) else {
+        assert false
+        return
+    }
+    let .Some(still) = poses.get(world, b) else {
+        assert false
+        return
+    }
+    assert moved.x == -4 && moved.y == -4 && moved.scale == 3.0
+    assert still.x == -8 && still.y == 3 && still.scale == 3.0
+}
+
+test "a typed transform moves only when it has motion" { main() }

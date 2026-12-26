@@ -1,0 +1,51 @@
+namespace becs
+
+// Check the whole column and the row before multiplying. Empty slices carry
+// no row count for tags, so those need Batch.record or an entity lookup.
+priv fn record_start(key: Component, len: u64, row: u64) -> Option<u64> {
+    let width = key.width()
+    if width == 0 || len % width != 0 || row >= len / width { return .None }
+    .Some(row * width)
+}
+
+/// Read a row from this key's flat column, including packed sparse batches.
+pub fn RecordKey.read<T: Record>(k: RecordKey<T>, words: [u64], row: u64) -> Option<T> from {} {
+    let .Some(start) = record_start(k.key, words.len(), row) else { return .None }
+    Record.decode<T>(words[start..start + k.key.width()])
+}
+
+/// Replace a complete row in an output slice.
+pub fn RecordKey.write<T: Record>(k: RecordKey<T>, mut words: [u64], row: u64, value: T) -> bool {
+    let .Some(start) = record_start(k.key, words.len(), row) else { return false }
+    Record.encode(value, mut words[start..start + k.key.width()])
+}
+
+/// Edit each dense value with read access to the other components in its batch.
+pub fn RecordKey.update<T: Record>(
+    k: RecordKey<T>, mut w: World, q: Query, size: u64, edit: (Batch, u64, mut T) -> ()
+) -> u64 {
+    let written = 0u64
+    w.update(q, k.key, size) { batch, mut words =>
+        for row in 0..batch.len() {
+            let .Some(value) = k.read(words, row) else { continue }
+            edit(batch, row, mut value)
+            if k.write(mut words, row, value) { written += 1 }
+        }
+    }
+    written
+}
+
+/// Edit a sparse component in packed order, restricted to query matches.
+pub fn RecordKey.update_sparse<T: Record>(
+    k: RecordKey<T>, mut w: World, q: Query, size: u64, edit: (Entity, mut T) -> ()
+) -> u64 {
+    let written = 0u64
+    w.update_sparse(q, k.key, size) { entities, mut words =>
+        for row in 0..entities.len() {
+            let .Some(value) = k.read(words, row) else { continue }
+            edit(entities[row], mut value)
+            if k.write(mut words, row, value) { written += 1 }
+        }
+    }
+    written
+}

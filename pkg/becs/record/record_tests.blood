@@ -1,0 +1,153 @@
+namespace becs
+
+@derive(Copy, Eq, Record)
+priv struct Sample {
+    count: u64
+    delta: i64
+}
+
+test "record codecs check exact widths and reject partial columns before writing" {
+    let w = World.new()
+    let k = w.record<Sample>(.Table)
+    let v = Sample { count: std.u64.MAX, delta: std.i64.MIN }
+    let short: [u64; 1] = [9]
+    let partial: [u64; 3] = [4, 5, 6]
+    assert Record.word_count<Sample>() == 2 && k.component().width() == 2
+    assert !Record.encode(v, mut short) && !Record.encode(v, mut partial)
+    assert Record.decode<Sample>(short).is_none() && Record.decode<Sample>(partial).is_none()
+    assert k.read(partial, 0).is_none() && !k.write(mut partial, 0, v)
+    assert short[0] == 9 && partial[0] == 4 && partial[1] == 5 && partial[2] == 6
+
+    let column: [u64; 4] = [1, 2, 3, 4]
+    assert Record.decode<Sample>(column).is_none() && !Record.encode(v, mut column)
+    assert k.write(mut column, 1, v) && k.read(column, 1) == .Some(v)
+    assert k.read(column, 2).is_none() && !k.write(mut column, 2, v)
+    assert k.read(column, std.u64.MAX).is_none() && !k.write(mut column, std.u64.MAX, v)
+    assert column[0] == 1 && column[1] == 2
+    assert column[2] == std.u64.MAX && column[3] == 1u64 << 63
+}
+
+test "record keys reject stale handles and incompatible layouts in both stores" {
+    for storage in [Storage.Table, Storage.Sparse] {
+        let w = World.new()
+        let k = w.record<Sample>(storage)
+        let same = w.record<Sample>(storage)
+        let v = Sample { count: 8, delta: -7 }
+        let e = spawn_one(mut w)
+        let other = World.new()
+        let narrow = other.register(storage)
+        let foreign = spawn_one(mut other)
+        assert e == foreign
+        assert other.bind_record<Sample>(narrow).is_none()
+        assert other.bind_record<Sample>(k.component()).is_none()
+        assert k.get(other, foreign).is_none() && !k.set(mut other, foreign, v)
+        assert !k.remove(mut other, foreign) && other.version() == 0
+        let .Some(alias) = w.bind_record<Sample>(k.component()) else {
+            assert false
+            return
+        }
+        assert k.get(w, e).is_none() && k.set(mut w, e, v)
+        assert alias.get(w, e) == .Some(v) && same.get(w, e).is_none()
+        assert w.set_words(e, k.component(), [4, std.u64.MAX])
+        assert k.get(w, e) == .Some(Sample { count: 4, delta: -1 })
+        let saved = alias.get(w, e)
+        assert alias.remove(mut w, e) && !k.remove(mut w, e)
+        assert saved == .Some(Sample { count: 4, delta: -1 })
+        assert k.set(mut w, e, v) && w.despawn(e)
+        let next = spawn_one(mut w)
+        assert next.index() == e.index() && next != e && k.get(w, next).is_none()
+        assert k.set(mut w, next, v)
+        let cursor = w.version()
+        assert k.get(w, e).is_none() && !k.set(mut w, e, v) && !k.remove(mut w, e)
+        assert w.version() == cursor && k.get(w, next) == .Some(v)
+    }
+}
+
+@derive(Copy, Record)
+priv struct Marker {}
+
+test "zero-word records distinguish absent tags without indexing an empty slice" {
+    let w = World.new()
+    let k = w.record<Marker>(.Sparse)
+    let e = spawn_one(mut w)
+    let other = spawn_one(mut w)
+    let q = w.query(Filter.new())
+    let empty: [u64; 0] = []
+    assert k.component().width() == 0 && k.set(mut w, e, Marker {})
+    assert k.get(w, e).is_some() && k.get(w, other).is_none()
+    assert k.read(empty, 0).is_none() && !k.write(mut empty, 0, Marker {})
+    assert w.each(q, 4) { b =>
+        assert b.record(0, k).is_some() && b.record(1, k).is_none()
+    } == 2
+    assert k.update_sparse(mut w, q, 4) { _, mut _ => assert false } == 0
+}
+
+@derive(Copy, Record)
+priv struct NumericFields {
+    a: i8
+    b: i16
+    c: i32
+    d: i64
+    e: u8
+    f: u16
+    g: u32
+    h: u64
+    flag: bool
+    offset: Offset
+}
+
+test "record fields use each Word codec on raw bits, including user types" {
+    let words: [u64; 10] = [
+        0x180, 0x18000, 0x180000000, 1u64 << 63,
+        0x1ff, 0x1ffff, 0x1ffffffff, std.u64.MAX, 2, 0x7fff_ffff_8000_0000
+    ]
+    let .Some(v) = Record.decode<NumericFields>(words) else {
+        assert false
+        return
+    }
+    assert v.a == std.i8.MIN && v.b == std.i16.MIN && v.c == std.i32.MIN && v.d == std.i64.MIN
+    assert v.e == std.u8.MAX && v.f == std.u16.MAX && v.g == std.u32.MAX && v.h == std.u64.MAX
+    assert v.flag && v.offset == Offset { x: std.i32.MIN, y: std.i32.MAX }
+    assert Record.encode(v, mut words)
+    assert words[0] == 0xffff_ffff_ffff_ff80 && words[1] == 0xffff_ffff_ffff_8000
+    assert words[2] == 0xffff_ffff_8000_0000 && words[3] == 1u64 << 63
+    assert words[4] == 0xff && words[5] == 0xffff && words[6] == 0xffffffff && words[7] == std.u64.MAX
+    assert words[8] == 1 && words[9] == 0x7fff_ffff_8000_0000
+    let w = World.new()
+    let key = w.key<bool>(.Table)
+    let e = spawn_one(mut w)
+    assert key.set(mut w, e, false) && key.get(w, e) == .Some(false)
+}
+
+@derive(Copy, Record)
+priv struct FloatFields {
+    half: f16
+    single: f32
+    double: f64
+}
+
+test "record floats preserve signed zeros, infinities, subnormals and NaN payloads" {
+    let w = World.new()
+    let k = w.record<FloatFields>(.Sparse)
+    let e = spawn_one(mut w)
+    let cases: [[u64; 3]; 7] = [
+        [0, 0, 0], [1, 1, 1], [0x8000, 0x80000000, 0x8000000000000000],
+        [0x7c00, 0x7f800000, 0x7ff0000000000000], [0xfc00, 0xff800000, 0xfff0000000000000],
+        [0xfe81, 0xffc12345, 0xfff8000012345678], [0x7c01, 0x7f800001, 0x7ff0000000000001]
+    ]
+    for bits in cases {
+        assert w.set_words(e, k.component(), bits)
+        let .Some(v) = k.get(w, e) else {
+            assert false
+            return
+        }
+        assert v.half.to_bits().to_u64() == bits[0] && v.single.to_bits().to_u64() == bits[1]
+        assert v.double.to_bits() == bits[2]
+        assert k.set(mut w, e, v)
+        let .Some(encoded) = w.get_words(e, k.component()) else {
+            assert false
+            return
+        }
+        for i in 0..bits.len() { assert encoded[i] == bits[i] }
+    }
+}

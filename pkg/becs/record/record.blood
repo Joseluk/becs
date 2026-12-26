@@ -1,0 +1,59 @@
+namespace becs
+
+/// A fixed number of words in declaration order when derived. Each field
+/// implements Word. Manual codecs can choose another fixed representation.
+///
+/// Encode must write every word and return true for the exact width. For a
+/// wrong width return false without writing. Decode must accept all bit
+/// patterns of that width and return None for any other length.
+@deriver(derive_record, uses: [becs.Word, std.slice.len, std.Option])
+pub trait Record {
+    fn word_count() -> u16
+    fn encode(value: Self, mut words: [u64]) -> bool
+    fn decode(words: [u64]) -> Option<Self> from {}
+}
+
+/// The key owns one reusable encoding buffer for set, even for wide records.
+/// Getting a value or traversing a batch only needs a read borrow of the key.
+pub struct RecordKey<T> {
+    priv key: Component
+    priv scratch: Vec<u64>
+}
+
+priv fn record_key<T>(key: Component) -> RecordKey<T> {
+    RecordKey { key, scratch: Vec.filled(key.width(), 0) }
+}
+
+/// Register a distinct component. A zero-word record is a tag.
+pub fn World.record<T: Record>(mut w: World, storage: Storage) -> RecordKey<T> {
+    record_key<T>(w.register_words(storage, Record.word_count<T>()))
+}
+
+/// Interpret an existing component. The caller chooses the meaning of its words.
+pub fn World.bind_record<T: Record>(w: World, key: Component) -> Option<RecordKey<T>> {
+    if !known(w, key) || key.words != Record.word_count<T>() { return .None }
+    .Some(record_key<T>(key))
+}
+
+pub fn RecordKey.component<T>(k: RecordKey<T>) -> Component { k.key }
+
+pub fn RecordKey.set<T: Record>(mut k: RecordKey<T>, mut w: World, e: Entity, value: T) -> bool {
+    if !w.alive(e) || !known(w, k.key) { return false }
+    if !Record.encode(value, mut k.scratch.view_of_mut()) { return false }
+    w.set_words(e, k.key, k.scratch.view_of())
+}
+
+pub fn RecordKey.get<T: Record>(k: RecordKey<T>, w: World, e: Entity) -> Option<T> from {} {
+    let .Some(words) = w.get_words(e, k.key) else { return .None }
+    Record.decode<T>(words)
+}
+
+pub fn RecordKey.remove<T>(k: RecordKey<T>, mut w: World, e: Entity) -> bool {
+    w.remove(e, k.key)
+}
+
+/// Includes sparse and optional fields. The exclusive output is unavailable.
+pub fn Batch.record<T: Record>(b: Batch, row: u64, k: RecordKey<T>) -> Option<T> from {} {
+    let .Some(words) = b.words(row, k.key) else { return .None }
+    Record.decode<T>(words)
+}

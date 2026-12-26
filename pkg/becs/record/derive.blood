@@ -1,0 +1,76 @@
+namespace becs
+
+// Generate the two length checks alongside the field accesses so even a
+// direct call to Record.encode or Record.decode can take an untrusted slice.
+priv fn exact_width(
+    mut b: std.meta.Builder, len: std.meta.Def, words: std.meta.Expr, n: u64
+) -> std.meta.Expr {
+    quote { $len($words) == $n }
+}
+
+@budget(max_steps: 2000000)
+priv fn derive_record(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let .Struct { linear: false, fields } = std.meta.def_info(s, s.target).shape else {
+        return .Refuse { field: "", reason: "Record needs a non-linear struct with Word fields" }
+    }
+    let n = fields.len()
+    if n > std.u16.MAX.to_u64() {
+        return .Refuse { field: "", reason: "a component holds at most 65535 words" }
+    }
+    try {
+        let word = std.meta.declared_use(s, "becs.Word")?
+        let len = std.meta.declared_use(s, "std.slice.len")?
+        let option = std.meta.declared_use(s, "std.Option")?
+        let b = std.meta.builder(s)
+        let value = std.meta.param(mut b, 0)
+        let output = std.meta.param(mut b, 1)
+        let input = std.meta.param(mut b, 0)
+        let writes = Vec.new<std.meta.Expr>()
+        let inits = Vec.new<std.meta.FieldInit>()
+        for i in 0..n {
+            let f = fields[i]
+            if f.refined.is_some() {
+                fail std.meta.Refused { field: f.name.clone(), reason: "a refined field needs a total codec" }
+            }
+            // Trait lookup can resolve a view through the underlying Word.
+            // Decoding must construct an independent value for this field.
+            if std.meta.ty_node(s, f.ty) is .View { .. } | .Mut { .. } | .Slice { .. } {
+                fail std.meta.Refused { field: f.name.clone(), reason: "Record fields must own their values" }
+            }
+            // output[i] = Word.pack(value.field)
+            let index = std.meta.u64_lit(mut b, i)
+            let place = std.meta.push_expr(mut b, .Index { base: output, index })
+            let field = std.meta.field_expr(mut b, value, f.name)
+            let bits = std.meta.trait_call_typed(mut b, word, "pack", [f.ty], [std.meta.read_arg(field)])
+            writes.push(std.meta.push_expr(mut b, .Assign { place, value: bits }))
+
+            // field: Word.unpack<FieldType>(input[i])
+            let read = std.meta.push_expr(mut b, .Index { base: input, index })
+            let unpack = std.meta.trait_call_typed(mut b, word, "unpack", [f.ty], [std.meta.read_arg(read)])
+            inits.push(.{ name: f.name.clone(), value: unpack })
+        }
+
+        let yes = std.meta.bool_lit(mut b, true)
+        let no = std.meta.bool_lit(mut b, false)
+        let write_all = std.meta.block_tail(mut b, writes, yes)
+        let writable = exact_width(mut b, len, output, n)
+        let encode = std.meta.if_expr(mut b, writable, write_all, no)
+
+        let result = std.meta.quote_record(mut b, s.target, inits)
+        let some = std.meta.push_expr(mut b, .EnumInit {
+            ty: option, type_args: [], variant: "Some", fields: [.{ name: "value", value: result }]
+        })
+        let none = std.meta.enum_unit(mut b, option, "None")
+        let readable = exact_width(mut b, len, input, n)
+        let decode = std.meta.if_expr(mut b, readable, some, none)
+
+        let width = std.meta.uint_lit(mut b, n)
+        std.meta.emit(b, [
+            .{ name: "word_count", overflow: .Default, body: width },
+            .{ name: "encode", overflow: .Default, body: encode },
+            .{ name: "decode", overflow: .Default, body: decode },
+        ])
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason }
+    }
+}

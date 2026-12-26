@@ -1,0 +1,177 @@
+namespace becs
+
+@budget(max_heap_allocs: 0)
+priv fn edit_samples(
+    mut w: World, q: Query, output: RecordKey<Sample>, optional: RecordKey<Sample>, rare: RecordKey<Sample>
+) {
+    let n = output.update(mut w, q, 13) { b, i, mut value =>
+        assert b.record(i, output).is_none()
+        assert b.record(b.len(), optional).is_none() && b.record(std.u64.MAX, rare).is_none()
+        if b.record(i, optional) is .Some(dense) { value.count += dense.count }
+        if b.record(i, rare) is .Some(sparse) { value.delta += sparse.delta }
+    }
+    assert n == 257
+    let m = rare.update_sparse(mut w, q, 7) { e, mut value =>
+        assert e.index() % 3 == 1
+        value.delta -= 1
+    }
+    assert m == 86
+    assert w.each_sparse(q, rare.component(), 11) { ids, words =>
+        for i in 0..ids.len() {
+            let .Some(v) = rare.read(words, i) else {
+                assert false
+                continue
+            }
+            assert v.count == ids[i].index().to_u64()
+        }
+    } == m
+    assert w.each(q, 9) { b =>
+        for i in 0..b.len() {
+            let id = b.entities()[i].index()
+            assert b.record(i, optional).is_some() == (id % 2 == 1)
+            assert b.record(i, rare).is_some() == (id % 3 == 1)
+        }
+    } == n
+}
+
+test "typed record updates and optional reads in both stores allocate no heap memory" {
+    let w = World.new()
+    let output = w.record<Sample>(.Table)
+    let optional = w.record<Sample>(.Table)
+    let rare = w.record<Sample>(.Sparse)
+    let q = w.query(Filter.new().with(output.component()))
+    let ids = Vec.with_capacity<Entity>(257)
+    for i in 0u64..257 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert output.set(mut w, e, Sample { count: i, delta: -1 })
+        if i % 2 == 0 { assert optional.set(mut w, e, Sample { count: 10, delta: 0 }) }
+        if i % 3 == 0 { assert rare.set(mut w, e, Sample { count: i + 1, delta: -2 }) }
+    }
+    let missing = spawn_one(mut w)
+    let cursor = w.version()
+    for _ in 0..2 { edit_samples(mut w, q, output, optional, rare) }
+    assert w.version() == cursor + 4
+    for i in 0..ids.len() {
+        let count = if i % 2 == 0 { i + 20 } else { i }
+        let delta = if i % 3 == 0 { -6i64 } else { -1 }
+        assert output.get(w, ids[i]) == .Some(Sample { count, delta })
+        if i % 3 == 0 {
+            assert rare.get(w, ids[i]) == .Some(Sample { count: i + 1, delta: -4 })
+        }
+    }
+    let changed = w.query(Filter.new().changed(output.component(), cursor))
+    assert w.count(changed) == 257 && output.get(w, missing).is_none()
+    assert w.release_query(q)
+    let after = w.version()
+    assert output.update(mut w, q, 4) { _, _, mut _ => assert false } == 0
+    assert rare.update_sparse(mut w, q, 4) { _, mut _ => assert false } == 0
+    assert w.version() == after
+}
+
+test "typed record updates reject the wrong storage, zero size and mismatched keys" {
+    let w = World.new()
+    let k = w.record<Sample>(.Table)
+    let rare = w.record<Sample>(.Sparse)
+    let q = w.query(Filter.new())
+    let e = spawn_one(mut w)
+    let v = Sample { count: 3, delta: -7 }
+    assert k.set(mut w, e, v) && rare.set(mut w, e, v)
+    let other = World.new()
+    let wrong = other.record<NumericFields>(.Table)
+    let bad_pool = other.record<NumericFields>(.Sparse)
+    let before = w.version()
+    assert w.each(q, 1) { b =>
+        assert b.record(0, wrong).is_none() && b.record(0, bad_pool).is_none()
+    } == 1
+    assert wrong.update(mut w, q, 1) { _, _, mut _ => assert false } == 0
+    assert bad_pool.update_sparse(mut w, q, 1) { _, mut _ => assert false } == 0
+    assert rare.update(mut w, q, 1) { _, _, mut _ => assert false } == 0
+    assert k.update_sparse(mut w, q, 1) { _, mut _ => assert false } == 0
+    assert k.update(mut w, q, 0) { _, _, mut _ => assert false } == 0
+    assert rare.update_sparse(mut w, q, 0) { _, mut _ => assert false } == 0
+    assert w.version() == before && k.get(w, e) == .Some(v) && rare.get(w, e) == .Some(v)
+}
+
+test "optional records agree with entity lookups after migrations and sparse swaps" (seed: u64) {
+    let w = World.new()
+    let dense = w.record<Sample>(.Table)
+    let rare = w.record<Sample>(.Sparse)
+    let parent = w.relation(.Exclusive)
+    let root = spawn_one(mut w)
+    let children = w.query(Filter.new().pair(parent, root))
+    let ids = Vec.new<Entity>()
+    let state = seed
+    for i in 0u64..51 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if draw(mut state, 3) != 0 { assert w.link(e, parent, root) }
+        assert rare.set(mut w, e, Sample { count: i, delta: -1 })
+    }
+    for step in 0u64..128 {
+        let e = ids[draw(mut state, ids.len())]
+        if draw(mut state, 2) == 0 {
+            if !rare.remove(mut w, e) { assert rare.set(mut w, e, Sample { count: step, delta: -2 }) }
+        } else {
+            if !dense.remove(mut w, e) { assert dense.set(mut w, e, Sample { count: step, delta: 3 }) }
+        }
+        let size = draw(mut state, 9) + 1
+        let seen = w.each(children, size) { batch =>
+            for row in 0..batch.len() {
+                let id = batch.entities()[row]
+                assert w.has_pair(id, parent, root)
+                assert batch.record(row, dense) == dense.get(w, id)
+                assert batch.record(row, rare) == rare.get(w, id)
+            }
+        }
+        assert seen == w.count(children)
+    }
+}
+
+// A custom codec exercises the storage limit without building a huge stack
+// value. Only the endpoints have meaning. The intervening words are reserved.
+@derive(Copy, Eq)
+priv struct Endpoints {
+    first: u64
+    last: u64
+}
+
+impl Record for Endpoints {
+    fn word_count() -> u16 { std.u16.MAX }
+
+    fn encode(value: Endpoints, mut words: [u64]) -> bool {
+        if words.len() != std.u16.MAX.to_u64() { return false }
+        for word in mut words { word = 0 }
+        words[0] = value.first
+        words[words.len() - 1] = value.last
+        true
+    }
+
+    fn decode(words: [u64]) -> Option<Endpoints> {
+        if words.len() != std.u16.MAX.to_u64() { return .None }
+        .Some(Endpoints { first: words[0], last: words[words.len() - 1] })
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn edit_wide(mut w: World, q: Query, mut k: RecordKey<Endpoints>, e: Entity) {
+    assert k.set(mut w, e, Endpoints { first: 7, last: 11 })
+    if k.component().storage() == .Table {
+        assert k.update(mut w, q, 1) { _, _, mut v => v.last += v.first } == 1
+    } else {
+        assert k.update_sparse(mut w, q, 1) { _, mut v => v.last += v.first } == 1
+    }
+    assert k.get(w, e) == .Some(Endpoints { first: 7, last: 18 })
+}
+
+test "manual record codecs reuse their buffer at the maximum component width" {
+    for storage in [Storage.Table, Storage.Sparse] {
+        let w = World.new()
+        let k = w.record<Endpoints>(storage)
+        let q = w.query(Filter.new())
+        let e = spawn_one(mut w)
+        assert k.component().width() == 65535
+        assert k.set(mut w, e, Endpoints { first: 1, last: 2 })
+        edit_wide(mut w, q, mut k, e)
+    }
+}
