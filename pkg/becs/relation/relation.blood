@@ -71,7 +71,7 @@ pub fn World.has_pair(w: World, source: Entity, relation: Relation, target: Enti
 }
 
 /// Read a single target for an exclusive or tree relation. Many has no unique target.
-@inline
+@inline(always)
 pub fn World.target(w: World, source: Entity, relation: Relation) -> Option<Entity> {
     let id = unique_edge(w.graph, source, relation)
     if id == 0 { return .None }

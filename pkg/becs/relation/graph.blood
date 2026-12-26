@@ -58,7 +58,7 @@ priv fn subject(pair: Pair) -> Subject { Subject { source: pair.source, relation
 
 // A source with a single link already identifies its exclusive edge. Index
 // (source, relation) only while a second outgoing link makes that ambiguous.
-@inline
+@inline(always)
 priv fn unique_edge(g: Graph, source: Entity, r: Relation) -> u64 {
     if r.kind == .Many { return 0 }
     let chain = chain_at(g.outgoing, source)

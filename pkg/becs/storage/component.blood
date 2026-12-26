@@ -187,7 +187,7 @@ pub fn World.change_of(w: World, e: Entity, c: Component) -> Option<Change> {
     .Some(table_change(t, i, slot.row.to_u64()))
 }
 
-@inline
+@inline(always)
 pub fn World.get(w: World, e: Entity, c: Component) -> Option<u64> {
     if c.words != 1 || !w.alive(e) { return .None }
     if c.pool != 0 {
