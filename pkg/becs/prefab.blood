@@ -1,0 +1,54 @@
+namespace becs
+
+// The private marker is ordered after every registered key. Prefabs share
+// ordinary storage, with exclusion decided once per table as in Flecs.
+priv fn prefab_tag() -> Component {
+    Component { id: std.u64.MAX, pool: 0, words: 0 }
+}
+
+/// Create a template. Set its components with the ordinary world API.
+pub fn World.prefab(mut w: World) -> Option<Entity> {
+    if w.remaining() == 0 { return .None }
+    let table = transition(mut w, 0, prefab_tag())
+    let .Some(e) = allocate(mut w, table) else { return .None }
+    let version = next_change(mut w)
+    let empty: [u64; 0] = []
+    append_words(mut w.tables[table].columns[0], empty, Change { added: version, written: version })
+    .Some(e)
+}
+
+pub fn World.is_prefab(w: World, e: Entity) -> bool {
+    if !w.alive(e) { return false }
+    let table = w.slots[e.slot.to_u64() - 1].table
+    column_index(w.tables[table], prefab_tag()).is_some()
+}
+
+/// Copy current component values and tags into an ordinary entity. Relationships
+/// and inherited lookups are deliberately absent. Later edits are independent.
+pub fn World.instantiate(mut w: World, template: Entity) -> Option<Entity> {
+    if !w.is_prefab(template) || w.remaining() == 0 { return .None }
+    let slot = w.slots[template.index().to_u64() - 1]
+    let row = slot.row.to_u64()
+    let dest = transition(mut w, slot.table, prefab_tag())
+    let .Some(e) = allocate(mut w, dest) else { return .None }
+    let version = next_change(mut w)
+    let stamp = Change { added: version, written: version }
+    // Omitting the last key leaves identical column indices in both tables.
+    let columns = std.mem.replace(mut w.tables[dest].columns, [])
+    for i in 0..columns.len() {
+        let source = w.tables[slot.table].columns[i]
+        append_words(mut columns[i], column_words(source, row), stamp)
+    }
+    w.tables[dest].columns = move columns
+    let pool = slot.sparse
+    let scratch = Vec.new<u64>()
+    while pool != 0 {
+        let index = sparse_row(w.pools[pool - 1], template) ?? 0
+        let next = w.pools[pool - 1].links[index].next
+        scratch.clear()
+        for value in column_words(w.pools[pool - 1].column, index) { scratch.push(value) }
+        set_sparse(mut w, e, pool, scratch, version)
+        pool = next
+    }
+    .Some(e)
+}

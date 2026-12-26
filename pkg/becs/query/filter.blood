@@ -15,6 +15,7 @@ pub struct Filter {
     priv required: Vec<Component>
     priv excluded: Vec<Component>
     priv rows: Vec<Condition>
+    priv templates: bool = false
 }
 
 pub fn Filter.new() -> Filter { Filter { required: [], excluded: [], rows: [] } }
@@ -55,7 +56,21 @@ pub fn Filter.related(move f: Filter, relation: Relation) -> Filter {
     move f
 }
 
+/// Include template entities alongside ordinary instances.
+pub fn Filter.include_prefabs(move f: Filter) -> Filter {
+    f.templates = true
+    move f
+}
+
+/// Restrict this filter to template entities.
+pub fn Filter.prefabs_only(move f: Filter) -> Filter {
+    f.templates = true
+    f.required.push(prefab_tag())
+    move f
+}
+
 priv fn matches_table(f: Filter, t: Table) -> bool {
+    if !f.templates && column_index(t, prefab_tag()).is_some() { return false }
     for c in f.required {
         if column_index(t, c).is_none() { return false }
     }
