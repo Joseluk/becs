@@ -65,12 +65,21 @@ priv fn step(mut scene: Scene, size: u64) -> u64 {
     let velocity = scene.velocity
     scene.world.update(scene.movers, scene.position, size) { b, mut positions =>
         if b.column(velocity) is .Some(speeds) {
-            for i in 0..positions.len() {
-                let p: Vector = becs.Word.unpack(positions[i])
-                let v: Vector = becs.Word.unpack(speeds[i])
-                positions[i] = (Vector { x: p.x + v.x, y: p.y + v.y }).pack()
-            }
+            integrate(mut positions, speeds)
         }
+    }
+}
+
+// The scene bounds guarantee |x| <= 31023 and |y| <= 50256 throughout.
+// Keep the checked API boundary and let LLVM vectorize these bounded adds.
+@overflow(wrap)
+priv fn integrate(mut positions: [u64], speeds: [u64]) {
+    let n = positions.len()
+    assert n == speeds.len()
+    for i in 0..n {
+        let p: Vector = becs.Word.unpack(positions[i])
+        let v: Vector = becs.Word.unpack(speeds[i])
+        positions[i] = (Vector { x: p.x + v.x, y: p.y + v.y }).pack()
     }
 }
 

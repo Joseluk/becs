@@ -19,6 +19,14 @@ input stream, frame time, random number generator or renderer. The tests
 compare every position on a small scene and compare totals across batch sizes
 and different inputs, including a stationary-only world.
 
+The CLI validates `1 <= N <= 1000000` and `1 <= T <= 10000`. Across that
+range, the largest absolute x and y coordinates are bounded by 31023 and
+50256. Only the private integration loop uses wrapping arithmetic to allow
+automatic vectorization. No valid input can reach signed 32-bit overflow.
+The [tests](scene_tests.blood) compare each velocity at the last allowed
+step to checked scalar arithmetic. The library keeps its normal checked
+arithmetic independently of this example.
+
 ## WebAssembly
 
 The [WASI entry](wasi.blood) runs 1025 entities for 7 ticks in batches of 64.

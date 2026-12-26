@@ -58,3 +58,22 @@ test "invalid movement requests fail before simulation" {
     }
     assert argument("10000", 10000)? == 10000
 }
+
+test "the final allowed tick matches checked arithmetic for every velocity" {
+    let positions = Vec.new<u64>()
+    let speeds = Vec.new<u64>()
+    let expected = Vec.new<u64>()
+    for dx in -3i32..=3 {
+        for dy in -5i32..=5 {
+            for corner in [0i32, 1] {
+                let x = corner * 1023 + 9999 * dx
+                let y = corner * 256 + 9999 * dy
+                positions.push((Vector { x, y }).pack())
+                speeds.push((Vector { x: dx, y: dy }).pack())
+                expected.push((Vector { x: x + dx, y: y + dy }).pack())
+            }
+        }
+    }
+    integrate(mut positions, speeds)
+    assert positions == expected
+}
