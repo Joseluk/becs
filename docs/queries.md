@@ -1,0 +1,59 @@
+# Cached queries
+
+```blood
+let moving = w.query(becs.Filter.new().with(position).with(velocity).without(asleep))
+let count = w.update(moving, position, 256) { batch, mut out =>
+    if batch.column(velocity) is .Some(speed) {
+        for i in 0..out.len() { out[i] += speed[i] }
+    }
+}
+```
+
+This example uses one unsigned word per position and velocity. Choose the
+arithmetic and encoding for your own data. Keep queries with their world. A query
+stores a list of matching table IDs, updated as new archetypes appear. Empty
+tables can refill without recompiling. A query does not retain rows or pointers
+to data. Call `w.release_query(q)` when a plan is no longer needed. Releasing it
+also invalidates any cloned handles.
+
+## Terms
+
+Chain `with(c)`, `without(c)`, `added(c, since)` and `changed(c, since)` on
+`becs.Filter.new()`. Every term must hold. An empty filter matches all ordinary
+entities. Table membership is checked when the table meets the query. Sparse
+membership and change versions are checked on each matching row. Use an
+optional column directly in the callback by leaving it out of the filter.
+
+Capture `let cursor = w.version()` before writing. The added filter checks
+insertion after that cursor. Changed also checks overwrites, even if the bits
+were equal. Removing and re-adding counts as an insertion. Removed values
+cannot match. A change query keeps its cursor between calls. Use
+`w.since(q, new_cursor)` to advance all its version terms. At `u64.MAX`
+the counter saturates and values stamped at that version keep matching.
+This avoids losing writes at exhaustion.
+
+## Batches
+
+* `w.count(q)` counts matches. With only table terms it sums table lengths.
+* `w.each(q, size) { b => ... }` reads nonempty, contiguous runs of up to
+  `size` matching entities. Size zero or a released query visits no rows.
+* `b.len()` counts rows. `b.entities()` gives handles in column order.
+  `b.column(c)` borrows a flat slice of `b.len() * c.width()` words for
+  a present table key. A tag has a present, empty slice. Missing and sparse
+  keys give `.None`. Use `b.words(row, c)` for one record, including sparse data.
+* `w.update(q, output, size) { b, mut words => ... }` lends the table output
+  exclusively. The output is unavailable through the read accessors. Use
+  a nonzero-width table key. Only rows with that output are visited, and all
+  visited rows are marked written at one version. Both batch operations return
+  the number of visited entities. Do structural work after the callback.
+* `w.ordered(q)` allocates and sorts the matches by ascending entity index.
+  Use this when the result must be independent of migration history.
+
+Normal iteration follows table creation order and then packed row order.
+Removing or moving a row can replace it with the last row. The same ordered
+operations and inputs give the same batches. No hash map traversal determines
+the result. Sparse terms can split runs into small batches.
+
+These [tests](../pkg/becs/query/query_tests.blood) exercise cache updates,
+change filters, multi-word columns, partial batches and a [schedule](schedule.md)
+using real component keys.

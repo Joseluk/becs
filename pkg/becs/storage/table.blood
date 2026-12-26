@@ -44,6 +44,7 @@ priv fn transition(mut w: World, source: u64, c: Component) -> u64 {
     if dest == w.tables.len() {
         w.archetypes.insert(keys.clone(), dest)
         w.tables.push(new_table(move keys))
+        cache_table(mut w, dest)
     }
     w.tables[source].edges.insert(c.id, dest)
     w.tables[dest].edges.insert(c.id, source)

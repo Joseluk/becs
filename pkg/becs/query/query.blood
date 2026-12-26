@@ -1,0 +1,100 @@
+namespace becs
+
+// Following Flecs, cache matching tables, never individual rows. Table IDs
+// are stable across moves and empty tables can become populated again.
+priv struct Plan {
+    filter: Filter
+    tables: Vec<u64>
+}
+
+/// A reusable world-local query. Cloning the handle shares the plan.
+pub struct Query {
+    priv handle: std.SlotMap.Key<Plan>
+}
+
+pub fn World.query(mut w: World, move filter: Filter) -> Query {
+    let tables = Vec.new<u64>()
+    for i in 0..w.tables.len() {
+        if matches_table(filter, w.tables[i]) { tables.push(i) }
+    }
+    let plan = Plan { filter: move filter, tables: move tables }
+    Query { handle: w.queries.insert(move plan) }
+}
+
+/// Invalidate the handle and its copies. A released handle matches nothing.
+pub fn World.release_query(mut w: World, q: Query) -> bool {
+    w.queries.remove(q.handle).is_some()
+}
+
+/// Advance every change filter on an existing query without matching tables again.
+pub fn World.since(mut w: World, q: Query, cursor: u64) -> bool {
+    let .Some(i) = w.queries.index_of(q.handle) else { return false }
+    let plans = w.queries.values_mut()
+    for term in mut plans[i].filter.rows {
+        term = match term {
+            .Added { key, .. } => .Added { key, since: cursor },
+            .Changed { key, .. } => .Changed { key, since: cursor },
+            .Present(c) => .Present(c),
+            .Absent(c) => .Absent(c),
+        }
+    }
+    true
+}
+
+priv fn cache_table(mut w: World, id: u64) {
+    let plans = w.queries.values_mut()
+    for plan in mut plans {
+        if matches_table(plan.filter, w.tables[id]) { plan.tables.push(id) }
+    }
+}
+
+@derive(Copy)
+priv struct Span {
+    start: u64
+    end: u64
+}
+
+// A table-only plan takes the fast path without a branch per entity.
+// Row terms split a batch into contiguous runs rather than copying a gather.
+priv fn next_span(
+    f: Filter, t: Table, pools: Vec<Sparse>, start: u64, size: u64
+) -> Option<Span> {
+    let n = t.entities.len()
+    let lo = start
+    if !f.rows.is_empty() {
+        while lo < n && !matches_row(f, t, pools, lo) { lo += 1 }
+    }
+    if lo >= n { return .None }
+    let limit = lo + std.num.min(size, n - lo)
+    if f.rows.is_empty() { return .Some(Span { start: lo, end: limit }) }
+    let hi = lo + 1
+    while hi < limit && matches_row(f, t, pools, hi) { hi += 1 }
+    .Some(Span { start: lo, end: hi })
+}
+
+pub fn World.count(w: World, q: Query) -> u64 {
+    let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
+    let n = 0u64
+    for id in plan.tables {
+        let t = w.tables[id]
+        if plan.filter.rows.is_empty() {
+            n += t.entities.len()
+        } else {
+            for row in 0..t.entities.len() {
+                if matches_row(plan.filter, t, w.pools, row) { n += 1 }
+            }
+        }
+    }
+    n
+}
+
+/// Collect matches in ascending slot order, independent of table history.
+/// Ordinary batch iteration avoids this allocation and sort.
+pub fn World.ordered(w: World, q: Query) -> Vec<Entity> {
+    let ids = Vec.new<Entity>()
+    w.each(q, std.u64.MAX) { batch =>
+        for e in batch.entities() { ids.push(e) }
+    }
+    ids.sort_by { a, b => a.index().cmp(b.index()) }
+    move ids
+}

@@ -38,8 +38,9 @@ The plan, in this order:
 
 - [x] **Entities:** [generational ids, recycling and stale reference rejection](docs/identity.md).
 - [x] **Storage:** [archetype tables, typed keys, fixed-width records, tags and sparse sets](docs/storage.md).
-- [ ] **Queries:** cached, in batches that suit SIMD, with filters for what was added or changed.
-- [ ] **Systems:** a schedule made from what each one reads and writes, on one thread or on several.
+- [x] **Queries:** [cached tables, borrowed batches, added and changed filters](docs/queries.md).
+- [x] **Systems:** [read and write planning, explicit predecessors and serial execution](docs/schedule.md).
+- [ ] **Parallel execution:** run disjoint work with a host scheduler and verify results against the serial path.
 - [ ] **Relations:** parents, owners and any other pair, and prefabs.
 - [ ] **Replays:** the same order on every run for who asks for it, snapshots, and going back to one.
 - [ ] **No window needed:** a server runs the same world as a client.

@@ -1,0 +1,84 @@
+namespace becs
+
+/// A borrowed run of matching entities. All table columns use the same row order.
+@derive(Copy)
+pub struct Batch {
+    priv table: view Table
+    priv pools: view Vec<Sparse>
+    priv span: Span
+    priv output: Option<Component>
+}
+
+pub fn Batch.len(b: Batch) -> u64 { b.span.end - b.span.start }
+
+pub fn Batch.entities(b: Batch) -> [Entity] {
+    b.table.entities.view_of()[b.span.start..b.span.end]
+}
+
+/// A flat table column. Returns None for sparse, missing or exclusively borrowed keys.
+pub fn Batch.column(b: Batch, c: Component) -> Option<[u64]> {
+    if c.pool != 0 || b.output == .Some(c) { return .None }
+    let .Some(i) = column_index(b.table, c) else { return .None }
+    let width = c.width()
+    .Some(b.table.columns[i].data.view_of()[b.span.start * width..b.span.end * width])
+}
+
+/// Look up a single record, including optional and sparse components.
+pub fn Batch.words(b: Batch, row: u64, c: Component) -> Option<[u64]> {
+    if row >= b.len() || b.output == .Some(c) { return .None }
+    if c.pool == 0 {
+        let .Some(i) = column_index(b.table, c) else { return .None }
+        return .Some(column_words(b.table.columns[i], b.span.start + row))
+    }
+    if c.pool > b.pools.len() || b.pools[c.pool - 1].column.key != c { return .None }
+    let e = b.table.entities[b.span.start + row]
+    let .Some(i) = sparse_row(b.pools[c.pool - 1], e) else { return .None }
+    .Some(column_words(b.pools[c.pool - 1].column, i))
+}
+
+/// Visit at most size matching rows per call. Zero size visits nothing.
+pub fn World.each(w: World, q: Query, size: u64, visit: Batch -> ()) -> u64 {
+    if size == 0 { return 0 }
+    let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
+    let n = 0u64
+    for id in plan.tables {
+        let t = w.tables[id]
+        let row = 0u64
+        while row < t.entities.len() {
+            let .Some(span) = next_span(plan.filter, t, w.pools, row, size) else { break }
+            visit(Batch { table: t, pools: w.pools, span, output: .None })
+            n += span.end - span.start
+            row = span.end
+        }
+    }
+    n
+}
+
+/// Lend one dense output column exclusively. Every row lent counts as written.
+/// Tables missing the output, sparse outputs, tags and invalid handles are skipped.
+pub fn World.update(
+    mut w: World, q: Query, output: Component, size: u64, visit: (Batch, mut [u64]) -> ()
+) -> u64 {
+    if size == 0 || output.pool != 0 || output.words == 0 || !known(w, output) { return 0 }
+    let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
+    let version = if w.change == std.u64.MAX { w.change } else { w.change + 1 }
+    let width = output.width()
+    let n = 0u64
+    for id in plan.tables {
+        let .Some(i) = column_index(w.tables[id], output) else { continue }
+        // Move only the buffer header. Read filters still see the original stamps.
+        let words = std.mem.replace(mut w.tables[id].columns[i].data, [])
+        let row = 0u64
+        while row < w.tables[id].entities.len() {
+            let .Some(span) = next_span(plan.filter, w.tables[id], w.pools, row, size) else { break }
+            let batch = Batch { table: w.tables[id], pools: w.pools, span, output: .Some(output) }
+            visit(batch, mut words[span.start * width..span.end * width])
+            for j in span.start..span.end { w.tables[id].columns[i].changes[j].written = version }
+            n += span.end - span.start
+            row = span.end
+        }
+        w.tables[id].columns[i].data = move words
+    }
+    if n > 0 { w.change = version }
+    n
+}

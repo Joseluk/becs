@@ -1,0 +1,87 @@
+namespace becs
+
+@derive(Copy)
+priv enum Condition {
+    Present(Component)
+    Absent(Component)
+    Added { key: Component, since: u64 }
+    Changed { key: Component, since: u64 }
+}
+
+/// A conjunction of component terms. Empty filters match every ordinary entity.
+pub struct Filter {
+    priv required: Vec<Component>
+    priv excluded: Vec<Component>
+    priv rows: Vec<Condition>
+}
+
+pub fn Filter.new() -> Filter { Filter { required: [], excluded: [], rows: [] } }
+
+pub fn Filter.with(move f: Filter, c: Component) -> Filter {
+    if c.pool == 0 { f.required.push(c) } else { f.rows.push(.Present(c)) }
+    move f
+}
+
+pub fn Filter.without(move f: Filter, c: Component) -> Filter {
+    if c.pool == 0 { f.excluded.push(c) } else { f.rows.push(.Absent(c)) }
+    move f
+}
+
+/// Require a component inserted strictly after the cursor, regardless of later edits.
+pub fn Filter.added(move f: Filter, c: Component, since: u64) -> Filter {
+    if c.pool == 0 { f.required.push(c) }
+    f.rows.push(.Added { key: c, since })
+    move f
+}
+
+/// Require a component inserted or written strictly after the cursor.
+pub fn Filter.changed(move f: Filter, c: Component, since: u64) -> Filter {
+    if c.pool == 0 { f.required.push(c) }
+    f.rows.push(.Changed { key: c, since })
+    move f
+}
+
+priv fn matches_table(f: Filter, t: Table) -> bool {
+    for c in f.required {
+        if column_index(t, c).is_none() { return false }
+    }
+    for c in f.excluded {
+        if column_index(t, c).is_some() { return false }
+    }
+    true
+}
+
+priv fn find_change(t: Table, pools: Vec<Sparse>, row: u64, c: Component) -> Option<Change> {
+    if c.pool == 0 {
+        let .Some(i) = column_index(t, c) else { return .None }
+        return .Some(t.columns[i].changes[row])
+    }
+    if c.pool > pools.len() || pools[c.pool - 1].column.key != c { return .None }
+    let p = pools[c.pool - 1]
+    let .Some(i) = sparse_row(p, t.entities[row]) else { return .None }
+    .Some(p.column.changes[i])
+}
+
+// At saturation err on the side of reporting writes. No change counter wraps.
+priv fn newer(stamp: u64, since: u64) -> bool {
+    stamp > since || stamp == std.u64.MAX
+}
+
+priv fn matches_row(f: Filter, t: Table, pools: Vec<Sparse>, row: u64) -> bool {
+    for term in f.rows {
+        let ok = match term {
+            .Present(c) => find_change(t, pools, row, c).is_some(),
+            .Absent(c) => find_change(t, pools, row, c).is_none(),
+            .Added { key, since } => {
+                let .Some(change) = find_change(t, pools, row, key) else { return false }
+                newer(change.added, since)
+            },
+            .Changed { key, since } => {
+                let .Some(change) = find_change(t, pools, row, key) else { return false }
+                newer(change.written, since)
+            },
+        }
+        if !ok { return false }
+    }
+    true
+}
