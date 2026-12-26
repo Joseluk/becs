@@ -1,0 +1,106 @@
+namespace becs
+
+test "packed sparse batches respect table and relation terms after compaction" {
+    let w = World.new()
+    let root = spawn_one(mut w)
+    let r = w.relation(.Many)
+    let active = w.register_words(.Table, 0)
+    let rare = w.register_words(.Sparse, 2)
+    let paused = w.register_words(.Sparse, 0)
+    let q = w.query(Filter.new().with(active).pair(r, root).without(paused))
+    let ids = Vec.with_capacity<Entity>(19)
+    for i in 0u64..19 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if i % 2 == 0 { assert w.add(e, active) }
+        if i % 3 != 0 { assert w.link(e, r, root) }
+        if i % 5 == 0 { assert w.add(e, paused) }
+        if i % 7 != 0 { assert w.set_words(e, rare, [i, 1]) }
+    }
+    assert w.despawn(ids[2])
+    let recycled = spawn_one(mut w)
+    assert w.add(recycled, active) && w.link(recycled, r, root)
+    let cursor = w.version()
+    let selected = Vec.new<Entity>()
+    let written = w.update_sparse(q, rare, 2) { members, mut values =>
+        assert members.len() != 0 && members.len() <= 2 && values.len() == 2 * members.len()
+        for i in 0..members.len() {
+            selected.push(members[i])
+            values[i * 2 + 1] += values[i * 2]
+        }
+    }
+    let changed = w.query(Filter.new().changed(rare, cursor))
+    assert w.count(changed) == written
+    let seen = Vec.new<Entity>()
+    assert w.each_sparse(changed, rare, std.u64.MAX) { members, values =>
+        for i in 0..members.len() {
+            seen.push(members[i])
+            assert values[2 * i + 1] == values[2 * i] + 1
+        }
+    } == written
+    assert seen == selected && written == 3
+    assert !w.has(recycled, rare)
+    for i in 0..ids.len() {
+        let should_match = i != 2 && i % 2 == 0 && i % 3 != 0 && i % 5 != 0 && i % 7 != 0
+        assert selected.contains(ids[i]) == should_match
+        if w.get_words(ids[i], rare) is .Some(data) {
+            let expected = if should_match { i + 1 } else { 1u64 }
+            assert data[1] == expected
+        }
+    }
+}
+
+test "packed sparse membership skips templates and accepts tags on reads" {
+    let w = World.new()
+    let tag = w.register_words(.Sparse, 0)
+    let scalar = w.register(.Sparse)
+    let x = w.register(.Table)
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    assert w.add(template, tag) && w.set(template, scalar, 4)
+    let .Some(copy) = w.instantiate(template) else {
+        assert false
+        return
+    }
+    let q = w.query(Filter.new())
+    let both = w.query(Filter.new().include_prefabs())
+    assert w.each_sparse(q, tag, 2) { ids, values =>
+        assert ids.len() == 1 && ids[0] == copy && values.len() == 0
+    } == 1
+    assert w.each_sparse(both, tag, 2) { ids, _ => assert ids.len() == 2 } == 2
+    let version = w.version()
+    assert w.each_sparse(q, tag, 0) { _, _ => assert false } == 0
+    assert w.each_sparse(q, x, 1) { _, _ => assert false } == 0
+    assert w.update_sparse(q, tag, 2) { _, mut _ => assert false } == 0
+    assert w.update_sparse(q, scalar, 0) { _, mut _ => assert false } == 0
+    assert w.release_query(q)
+    assert w.each_sparse(q, scalar, 2) { _, _ => assert false } == 0
+    assert w.update_sparse(q, scalar, 2) { _, mut _ => assert false } == 0
+    assert w.version() == version
+}
+
+@budget(max_heap_allocs: 0)
+priv fn update_rare(mut w: World, q: Query, key: Component) -> u64 {
+    w.update_sparse(q, key, 64) { _, mut values =>
+        for v in mut values { v += 1 }
+    }
+}
+
+test "a sparse change filter updates only members newer than the cursor without allocating" {
+    let w = World.new()
+    let rare = w.register(.Sparse)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    assert w.set(a, rare, 5)
+    let cursor = w.version()
+    for _ in 0..4096 { spawn_one(mut w) }
+    assert w.set(b, rare, 7)
+    let q = w.query(Filter.new().changed(rare, cursor))
+    assert update_rare(mut w, q, rare) == 1
+    assert w.get(a, rare) == .Some(5) && w.get(b, rare) == .Some(8)
+    let after = w.version()
+    assert w.since(q, after)
+    assert update_rare(mut w, q, rare) == 0 && w.version() == after
+}

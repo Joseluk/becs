@@ -8,7 +8,7 @@ examples and behavior tests.
 
 | Area | How to check | Passing result |
 |---|---|---|
-| Package boundary | `python tools/check_api.py` | Valid consumer accepted, private construction, stale views and conflicting borrows rejected by the compiler |
+| Package boundary | `python tools/check_api.py` | README example passes. Private construction, invalidated views and conflicting borrows fail to compile. |
 | Identity | `blood test --release -k "slot"` | No stale handle becomes live after reuse or generation exhaustion |
 | Storage and queries | `blood test --release --seeds 64 -k "mixed storage" -k "lazy and per-row"` | The flat model and the eager change model agree with the world |
 | Mixed workload | `blood test --release -k "32768 entities"` | 128 layouts, 258 component types, a deferred purge, full slot reuse and exact survivor data |

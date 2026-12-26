@@ -82,7 +82,8 @@ for stationary entities and another for moving ones.
   the [sparse sets in EnTT](https://github.com/skypjack/entt/wiki/Entity-Component-System).
   The page directory holds only occupied pages. Doubly linked memberships let
   despawn visit just the entity's pools. Sparse membership is a per-row test in a
-  table query.
+  table query. [Sparse batches](queries.md#starting-from-sparse-members)
+  let a rare component drive the scan instead.
 
 Choose tables for repeated scans and sparse storage for independent flags or rare
 values. Every distinct table signature encountered is retained for reuse. Many

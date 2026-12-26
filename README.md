@@ -74,7 +74,7 @@ The library is in development. Its API can change before a release.
 |---|---|---|
 | [Identity](docs/identity.md) | Bounded allocation, recycling, stale reference rejection and slot retirement | [Lifecycle tests](pkg/becs/entity_tests.blood) |
 | [Storage](docs/storage.md) | Archetypes, prepared spawns, typed keys, multi-word records, tags and paged sparse sets | [Seeded model](pkg/becs/storage/model_tests.blood) |
-| [Queries](docs/queries.md) | Cached tables, borrowed batches, exclusions, added and changed filters, ordered enumeration | [Query tests](pkg/becs/query/query_tests.blood) |
+| [Queries](docs/queries.md) | Cached tables, dense and sparse batches, exclusions, added and changed filters, ordered enumeration | [Query tests](pkg/becs/query/query_tests.blood) |
 | [Systems](docs/schedule.md) | Read and write declarations, barriers, serial and pooled execution | [Pooled consumer](examples/lifecycle/stage_tests.blood) |
 | [Relations](docs/relations.md) | Multiple targets, exclusive links, acyclic parents, reverse lookup and explicit subtree removal | [Graph tests](pkg/becs/relation/relation_tests.blood) |
 | [Prefabs](docs/prefabs.md) | Independent copies of dense and sparse values, excluded from queries by default | [Prefab tests](pkg/becs/prefab_tests.blood) |

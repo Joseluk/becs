@@ -57,10 +57,34 @@ This avoids losing writes at exhaustion.
 * `w.ordered(q)` allocates and sorts the matches by ascending entity index.
   Use this when the result must be independent of migration history.
 
+## Starting from sparse members
+
+When few entities have a particular sparse key, start from that pool.
+This tests only its members against the cached tables and remaining row
+terms. Pass the same query to either operation. The key is an additional
+requirement, even if it is absent from the query.
+
+```blood
+let n = w.update_sparse(q, counter, 64) { ids, mut values =>
+    for i in 0..ids.len() { values[i] += 1 }
+}
+```
+
+`each_sparse(q, key, size)` lends entity and word slices in packed pool order.
+`update_sparse` lends the words exclusively. Both group contiguous matches
+and return the number of entities visited. Records still have `key.width()`
+words each. A sparse tag works on reads with an empty word slice. Dense
+keys, zero size and tag writes visit nothing. The [sparse batch tests](../pkg/becs/query/sparse_tests.blood)
+exercise compaction, change cursors, pairs and the allocation budget.
+
+## Order
+
 Normal iteration follows table creation order and then packed row order.
 Removing or moving a row can replace it with the last row. The same ordered
 operations and inputs give the same batches. No hash map traversal determines
-the result. Sparse terms can split runs into small batches.
+the result. Sparse terms can split runs into small batches. Explicit sparse
+iteration follows the selected pool instead, so its order can differ from
+table order. Use the same traversal policy when replaying a simulation.
 
 These [tests](../pkg/becs/query/query_tests.blood) exercise cache updates,
 change filters, multi-word columns, partial batches and a [schedule](schedule.md)

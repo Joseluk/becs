@@ -1,0 +1,70 @@
+namespace becs
+
+// Drive a query from a rare component rather than scanning every table row.
+// Plan tables are sorted by creation ID. Only the pool's members need a test.
+priv fn matches_member(w: World, plan: Plan, e: Entity) -> bool {
+    let slot = w.slots[e.slot.to_u64() - 1]
+    let found = plan.tables.binary_search(slot.table) ?? std.u64.MAX
+    if found == std.u64.MAX { return false }
+    matches_row(plan.filter, w.tables[slot.table], w.pools, w.graph, slot.row.to_u64())
+}
+
+priv fn next_pool_span(w: World, plan: Plan, p: u64, start: u64, size: u64) -> Option<Span> {
+    let members = w.pools[p].entities
+    let n = members.len()
+    let lo = start
+    while lo < n && !matches_member(w, plan, members[lo]) { lo += 1 }
+    if lo == n { return .None }
+    let limit = lo + std.num.min(size, n - lo)
+    let hi = lo + 1
+    while hi < limit && matches_member(w, plan, members[hi]) { hi += 1 }
+    .Some(Span { start: lo, end: hi })
+}
+
+/// Visit the intersection of q and key in packed sparse order. Each callback
+/// gets the matching IDs and a flat slice of records, empty for tags.
+pub fn World.each_sparse(
+    w: World, q: Query, key: Component, size: u64, visit: ([Entity], [u64]) -> ()
+) -> u64 {
+    if size == 0 || key.pool == 0 || !known(w, key) { return 0 }
+    let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
+    let p = key.pool - 1
+    let pool = w.pools[p]
+    let width = key.width()
+    let n = 0u64
+    let row = 0u64
+    while row < pool.entities.len() {
+        let .Some(span) = next_pool_span(w, plan, p, row, size) else { break }
+        let ids = pool.entities.view_of()[span.start..span.end]
+        visit(ids, pool.column.data.view_of()[span.start * width..span.end * width])
+        n += span.end - span.start
+        row = span.end
+    }
+    n
+}
+
+/// Write packed records of a sparse key without gathering or copying values.
+/// As with dense updates, all rows lent to the callback count as written.
+pub fn World.update_sparse(
+    mut w: World, q: Query, key: Component, size: u64, visit: ([Entity], mut [u64]) -> ()
+) -> u64 {
+    if size == 0 || key.pool == 0 || key.words == 0 || !known(w, key) { return 0 }
+    let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
+    let p = key.pool - 1
+    let version = if w.change == std.u64.MAX { w.change } else { w.change + 1 }
+    let width = key.width()
+    let words = std.mem.replace(mut w.pools[p].column.data, [])
+    let n = 0u64
+    let row = 0u64
+    while row < w.pools[p].entities.len() {
+        let .Some(span) = next_pool_span(w, plan, p, row, size) else { break }
+        let ids = w.pools[p].entities.view_of()[span.start..span.end]
+        visit(ids, mut words[span.start * width..span.end * width])
+        for j in span.start..span.end { w.pools[p].column.changes[j].written = version }
+        n += span.end - span.start
+        row = span.end
+    }
+    w.pools[p].column.data = move words
+    if n > 0 { w.change = version }
+    n
+}
