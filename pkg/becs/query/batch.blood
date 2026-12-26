@@ -65,11 +65,11 @@ pub fn World.update(
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let version = if w.change == std.u64.MAX { w.change } else { w.change + 1 }
     let width = output.width()
-    let whole = plan.filter.rows.is_empty() && version != std.u64.MAX
     let n = 0u64
     let cursor = TableCursor {}
     while next_table(mut cursor, plan, w.occupied) is .Some(id) {
         let .Some(i) = column_index(w.tables[id], output) else { continue }
+        let whole = resolves_table(plan.filter, w.tables[id]) && version != std.u64.MAX
         // Move only the buffer header. Read filters still see the original stamps.
         let words = std.mem.replace(mut w.tables[id].columns[i].data, [])
         let row = 0u64
@@ -102,7 +102,6 @@ pub fn World.update_two(
     }
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let version = if w.change == std.u64.MAX { w.change } else { w.change + 1 }
-    let whole = plan.filter.rows.is_empty() && version != std.u64.MAX
     let a = first.width()
     let b = second.width()
     let n = 0u64
@@ -110,6 +109,7 @@ pub fn World.update_two(
     while next_table(mut cursor, plan, w.occupied) is .Some(id) {
         let .Some(i) = column_index(w.tables[id], first) else { continue }
         let .Some(j) = column_index(w.tables[id], second) else { continue }
+        let whole = resolves_table(plan.filter, w.tables[id]) && version != std.u64.MAX
         let left = std.mem.replace(mut w.tables[id].columns[i].data, [])
         let right = std.mem.replace(mut w.tables[id].columns[j].data, [])
         let row = 0u64

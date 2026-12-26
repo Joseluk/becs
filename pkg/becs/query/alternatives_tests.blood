@@ -99,3 +99,43 @@ test "a mixed group intersects added terms and never multiplies a batch" {
     assert checks == 96
     assert w.since(q, w.version()) && w.count(q) == 0
 }
+
+test "a table-satisfied mixed group keeps whole-column writes through pruning" {
+    let w = World.new()
+    let key = w.register(.Table)
+    let marker = w.register_words(.Table, 0)
+    let rare = w.register_words(.Sparse, 0)
+    let terms = Vec.with_capacity<Component>(1026)
+    for i in 0u64..1024 {
+        let absent = w.register_words(.Table, 0)
+        if i < 128 { assert w.layout([absent]).is_some() }
+        terms.push(absent)
+    }
+    terms.push(marker)
+    terms.push(rare)
+    let q = w.query(Filter.new().with(key).any_of(terms))
+    let .Some(layout) = w.layout([key, marker]) else {
+        assert false
+        return
+    }
+    let values = Vec.filled(1025, 0u64)
+    let .Some(ids) = w.spawn_batch(layout, values) else {
+        assert false
+        return
+    }
+    let one = spawn_one(mut w)
+    let two = spawn_one(mut w)
+    assert w.set(one, key, 2) && w.set(two, key, 3) && w.add(one, rare)
+    for pass in 0..2 {
+        if pass == 1 { assert w.prune_empty() == 128 }
+        let table = w.slots[ids[0].index().to_u64() - 1].table
+        let partial = w.slots[one.index().to_u64() - 1].table
+        assert w.count(q) == 1026 && w.matches(q, one) && !w.matches(q, two)
+        assert w.update(q, key, 129) { _, mut words => for v in mut words { v += 2 } } == 1026
+        assert w.tables[table].columns[0].full_write == w.version()
+        assert w.tables[partial].columns[0].full_write == 0
+        assert w.get(two, key) == .Some(3)
+        compare_traversals(w, q)
+    }
+    assert w.get(one, key) == .Some(6) && w.get(ids[1024], key) == .Some(4)
+}

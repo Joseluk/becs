@@ -3,6 +3,7 @@ namespace becs
 // Following Flecs, keep one table per distinct combination. A key toggles
 // between the same two tables in either direction, so cache both edges.
 priv struct Table {
+    ordinal: u64 = 0
     signature: Vec<Component>
     entities: Vec<Entity>
     entered: Vec<u64>
@@ -74,6 +75,7 @@ priv fn intern_table(mut w: World, move keys: Vec<Component>) -> u64 {
     let id = w.tables.len()
     w.archetypes.insert(keys.clone(), id)
     w.tables.push(new_table(move keys))
+    w.tables[id].ordinal = id
     if id % 64 == 0 { w.occupied.push(0) }
     cache_table(mut w, id)
     id

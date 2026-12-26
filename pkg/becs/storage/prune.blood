@@ -19,18 +19,14 @@ pub fn World.prune_empty(mut w: World) -> u64 {
         if t.entities.is_empty() && !t.signature.is_empty() { continue }
         t.edges = Map.new()
         let id = w.tables.len()
+        t.ordinal = id
         if !t.entities.is_empty() { w.occupied[id / 64] = w.occupied[id / 64] | table_bit(id) }
         for e in t.entities { w.slots[e.slot.to_u64() - 1].table = id }
         w.archetypes.insert(t.signature.clone(), id)
         w.tables.push(move t)
     }
     let plans = w.queries.values_mut()
-    for plan in mut plans {
-        plan.blocks = []
-        for id in 0..w.tables.len() {
-            if matches_table(plan.filter, w.tables[id]) { add_table_match(mut plan.blocks, id) }
-        }
-    }
+    for plan in mut plans { rebuild_plan(mut plan, w.tables) }
     removed
 }
 

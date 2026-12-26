@@ -23,16 +23,21 @@ priv fn add_table_match(mut blocks: Vec<TableBlock>, id: u64) {
 
 @inline
 priv fn includes_table(plan: Plan, id: u64) -> bool {
+    includes_block(plan.blocks, id)
+}
+
+@inline
+priv fn includes_block(blocks: Vec<TableBlock>, id: u64) -> bool {
     let group = id / 64
-    let n = plan.blocks.len()
-    if group < n && plan.blocks[group].group == group {
-        return (plan.blocks[group].bits & table_bit(id)) != 0
+    let n = blocks.len()
+    if group < n && blocks[group].group == group {
+        return (blocks[group].bits & table_bit(id)) != 0
     }
     let lo = 0u64
     let hi = n
     while lo < hi {
         let mid = lo + (hi - lo) / 2
-        let b = plan.blocks[mid]
+        let b = blocks[mid]
         if b.group < group {
             lo = mid + 1
         } else if b.group > group {

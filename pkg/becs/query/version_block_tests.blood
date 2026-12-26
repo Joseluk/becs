@@ -1,5 +1,27 @@
 namespace becs
 
+test "dropping one sparse member cannot turn a clean query into a full scan" {
+    let w = World.new()
+    let x = w.register(.Sparse)
+    let ids = Vec.with_capacity<Entity>(65536)
+    for i in 0u64..65536 {
+        let e = spawn_one(mut w)
+        assert w.set(e, x, i)
+        ids.push(e)
+    }
+    let changed = w.query(Filter.new().changed(x, w.version()))
+    assert w.remove(ids[17], x)
+    let .Some(plan) = w.queries.get_view(changed.handle) else {
+        assert false
+        return
+    }
+    assert candidates(w, plan, w.len()) is .Empty
+    assert w.count(changed) == 0 && w.ordered(changed).is_empty()
+    assert w.set(ids[65013], x, 12)
+    assert w.count(changed) == 1 && w.ordered(changed)[0] == ids[65013]
+    assert w.since(changed, w.version()) && w.count(changed) == 0
+}
+
 test "a last-row edit survives compaction across change block boundaries" {
     for storage in [Storage.Table, Storage.Sparse] {
         let w = World.new()

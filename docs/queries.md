@@ -32,7 +32,9 @@ Use `any_of([a, b])` to require at least one of two components. A second
 group adds another requirement. For example, `Filter.new().any_of([a, b]).any_of([c, d])`
 requires one member of each group. A group can mix storage kinds. Matching
 two alternatives still yields one entity. Empty groups match nothing.
-Groups with only table keys are resolved once per archetype.
+Groups with only table keys are resolved once per archetype. Mixed groups
+also cache the tables satisfying a dense alternative. When all row terms
+are resolved that way, the query can write the whole column with one stamp.
 
 Capture `let cursor = w.version()` before writing. The added filter checks
 insertion after that cursor. Changed also checks overwrites, even if the bits

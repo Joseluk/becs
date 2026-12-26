@@ -29,7 +29,15 @@ priv fn candidates(w: World, plan: Plan, rows: u64) -> Candidates {
             .Present(c) | .Added { key: c, .. } | .Changed { key: c, .. } => {
                 if c.pool != 0 {
                     if !known(w, c) { return .Empty }
-                    let n = w.pools[c.pool - 1].entities.len()
+                    let pool = w.pools[c.pool - 1]
+                    let col = pool.column
+                    let current = match term {
+                        .Added { since, .. } => may_match_version(col, col.latest, since, true),
+                        .Changed { since, .. } => may_match_version(col, col.latest, since, false),
+                        _ => true,
+                    }
+                    if !current { return .Empty }
+                    let n = pool.entities.len()
                     if n == 0 { return .Empty }
                     if n < best {
                         choice = .Pool(c.pool - 1)
@@ -58,7 +66,17 @@ priv fn count_pool(
     // A single positive pool term has already been resolved. Avoid another
     // lookup through the sparse directory on every candidate.
     let simple = plan.filter.rows.len() == 1
-    for i in 0..pool.entities.len() {
+    let row = 0u64
+    while row < pool.entities.len() {
+        if plan.filter.versioned && row % CHANGE_BLOCK == 0 {
+            let next = skip_pool_blocks(plan.filter, pool.column, row)
+            if next != row {
+                row = next
+                continue
+            }
+        }
+        let i = row
+        row += 1
         let e = pool.entities[i]
         let slot = w.slots[e.slot.to_u64() - 1]
         if !includes_table(plan, slot.table) { continue }

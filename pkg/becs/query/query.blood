@@ -13,11 +13,8 @@ pub struct Query {
 }
 
 pub fn World.query(mut w: World, move filter: Filter) -> Query {
-    let blocks = Vec.new<TableBlock>()
-    for i in 0..w.tables.len() {
-        if matches_table(filter, w.tables[i]) { add_table_match(mut blocks, i) }
-    }
-    let plan = Plan { filter: move filter, blocks: move blocks }
+    let plan = Plan { filter: move filter, blocks: [] }
+    rebuild_plan(mut plan, w.tables)
     Query { handle: w.queries.insert(move plan) }
 }
 
@@ -40,11 +37,22 @@ pub fn World.since(mut w: World, q: Query, cursor: u64) -> bool {
     true
 }
 
+priv fn add_plan_table(mut plan: Plan, t: Table) {
+    if !matches_table(plan.filter, t) { return }
+    add_table_match(mut plan.blocks, t.ordinal)
+    cache_alternatives(mut plan.filter, t)
+}
+
+priv fn rebuild_plan(mut plan: Plan, tables: Vec<Table>) {
+    plan.blocks = []
+    plan.filter.resolved = []
+    for group in mut plan.filter.alternatives { group.covered = [] }
+    for t in tables { add_plan_table(mut plan, t) }
+}
+
 priv fn cache_table(mut w: World, id: u64) {
     let plans = w.queries.values_mut()
-    for plan in mut plans {
-        if matches_table(plan.filter, w.tables[id]) { add_table_match(mut plan.blocks, id) }
-    }
+    for plan in mut plans { add_plan_table(mut plan, w.tables[id]) }
 }
 
 @derive(Copy)
@@ -60,7 +68,8 @@ priv fn next_span(
 ) -> Option<Span> {
     let n = t.entities.len()
     let lo = start
-    if !f.rows.is_empty() {
+    let whole = resolves_table(f, t)
+    if !whole {
         while lo < n {
             if f.versioned && (lo == start || lo % CHANGE_BLOCK == 0) {
                 let next = skip_table_blocks(f, t, pools, lo)
@@ -75,7 +84,7 @@ priv fn next_span(
     }
     if lo >= n { return .None }
     let limit = lo + std.num.min(size, n - lo)
-    if f.rows.is_empty() { return .Some(Span { start: lo, end: limit }) }
+    if whole { return .Some(Span { start: lo, end: limit }) }
     let hi = lo + 1
     while hi < limit && matches_row(f, t, pools, graph, hi) { hi += 1 }
     .Some(Span { start: lo, end: hi })
@@ -106,7 +115,9 @@ priv fn count_filtered_tables(w: World, plan: Plan) -> u64 {
     let cursor = TableCursor {}
     while next_table(mut cursor, plan, w.occupied) is .Some(id) {
         let t = w.tables[id]
-        if plan.filter.versioned {
+        if resolves_table(plan.filter, t) {
+            n += t.entities.len()
+        } else if plan.filter.versioned {
             let row = 0u64
             while row < t.entities.len() {
                 let .Some(span) = next_span(plan.filter, t, w.pools, w.graph, row, std.u64.MAX) else { break }
