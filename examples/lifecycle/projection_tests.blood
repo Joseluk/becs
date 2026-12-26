@@ -1,5 +1,35 @@
 namespace lifecycle
 
+test "a projection observes new matches caused by losing a target without a component write" {
+    let w = becs.World.new()
+    let x = w.register(.Table)
+    let link = w.relation(.Exclusive)
+    let .Some(source) = w.spawn() else {
+        assert false
+        return
+    }
+    let .Some(target) = w.spawn() else {
+        assert false
+        return
+    }
+    assert w.set(source, x, 7) && w.link(source, link, target)
+    let q = w.query(becs.Filter.new().with(x).unrelated(link))
+    let .Some(start) = w.track_removals_with(8, .IncidentPairs) else {
+        assert false
+        return
+    }
+    let version = w.version()
+    assert w.count(q) == 0 && w.despawn(target)
+    assert w.version() == version && w.count(q) == 1
+    let matches = Vec.new<becs.Entity>()
+    let next = w.read_removals(start) { event =>
+        if event is .Pair { source: affected, relation, .. } {
+            if relation == link && w.matches(q, affected) { matches.push(affected) }
+        }
+    }
+    assert next.is_some() && matches == w.ordered(q)
+}
+
 // Pair a removal reader with a changed query. Apply disappearances first so
 // a surviving re-add in the same interval gets its final value.
 test "project only changed records and exact removals into an external index" {

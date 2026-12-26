@@ -32,6 +32,15 @@ successful operations in commit order, including deferred edits during flush.
 | `.Despawn(entity)` | Drop the entity, all its components and all incident links. One event covers the entire cleanup. |
 
 Invalid requests, repeated unlinks and unchanged links generate no records.
+For a projection depending on the remaining endpoints of a deleted entity,
+enable `world.track_removals_with(capacity, .IncidentPairs)` instead of the
+default `.Coalesced` mode. It emits each outgoing pair, then each remaining
+incoming pair, then the despawn, preserving insertion order within each
+direction. A self-link appears once. Each event consumes one history entry.
+Use `world.matches(query, source)` to recheck surviving sources. For example,
+deleting a target can cause a source to enter an `unrelated` query even
+when none of the source's components were written.
+
 An insertion or a new target does not generate a removal. Track positive
 relation edits at the call site or read the current adjacency after a change.
 A projection whose membership depends on other keys must also handle changes

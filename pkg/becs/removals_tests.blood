@@ -1,5 +1,34 @@
 namespace becs
 
+test "incident detail reports surviving endpoints in stable order including a self link once" {
+    let w = World.new()
+    let e = spawn_one(mut w)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let r = w.relation(.Many)
+    let owner = w.relation(.Exclusive)
+    assert w.link(a, owner, e)
+    assert w.link(e, r, a)
+    assert w.link(e, r, e)
+    assert w.link(b, r, e)
+    let .Some(at) = w.track_removals_with(5, .IncidentPairs) else {
+        assert false
+        return
+    }
+    let copy = w.snapshot().into_world()
+    assert w.despawn(e) && copy.despawn(e)
+    let events = read_events(w, at)
+    assert events.len() == 5 && read_events(copy, at) == events
+    assert events[0] == .Pair { source: e, relation: r, target: a }
+    assert events[1] == .Pair { source: e, relation: r, target: e }
+    assert events[2] == .Pair { source: a, relation: owner, target: e }
+    assert events[3] == .Pair { source: b, relation: r, target: e }
+    assert events[4] == .Despawn(e)
+    assert w.alive(a) && w.alive(b) && w.pair_count() == 0
+    assert w.despawn(b)
+    assert w.read_removals(at) { _ => assert false }.is_none()
+}
+
 priv fn read_events(w: World, cursor: RemovalCursor) -> Vec<Removal> {
     let events = Vec.new<Removal>()
     let next = w.read_removals(cursor) { event => events.push(event) }

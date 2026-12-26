@@ -111,7 +111,7 @@ priv fn allocate(mut w: World, table: u64) -> Option<Entity> {
 pub fn World.despawn(mut w: World, e: Entity) -> bool {
     if !w.alive(e) { return false }
     let i = e.slot.to_u64() - 1
-    detach_entity(mut w.graph, e)
+    detach_entity(mut w.graph, e, mut w.removals)
     while w.slots[i].sparse != 0 {
         let pool = w.slots[i].sparse
         drop_sparse(mut w, e, pool)

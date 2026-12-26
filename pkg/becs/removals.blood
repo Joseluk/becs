@@ -15,7 +15,12 @@ pub struct RemovalCursor {
     priv sequence: u64
 }
 
+/// IncidentPairs reports outgoing then incoming links before each despawn.
+@derive(Copy, Eq, Show)
+pub enum RemovalDetail { Coalesced, IncidentPairs }
+
 priv struct RemovalLog {
+    detail: RemovalDetail = .Coalesced
     limit: u64
     sequence: u64
     first: u64
@@ -29,12 +34,21 @@ priv fn removal_log() -> RemovalLog {
 /// Begin a fresh, bounded removal history. Zero disables it. A new history
 /// invalidates existing readers. Storage grows only when events arrive.
 pub fn World.track_removals(mut w: World, capacity: u32) -> Option<RemovalCursor> {
+    w.track_removals_with(capacity, .Coalesced)
+}
+
+/// Include individual pair losses when projections depend on surviving
+/// endpoints. Every pair and despawn consumes one event in the same budget.
+pub fn World.track_removals_with(
+    mut w: World, capacity: u32, detail: RemovalDetail
+) -> Option<RemovalCursor> {
     let previous = w.removals.sequence
     w.removals = removal_log()
     w.removals.sequence = previous
     if previous == std.u64.MAX { return .None }
     w.removals.sequence += 1
     w.removals.limit = capacity.to_u64()
+    w.removals.detail = detail
     w.removal_cursor()
 }
 

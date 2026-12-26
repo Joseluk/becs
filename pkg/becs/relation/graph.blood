@@ -192,18 +192,25 @@ priv fn drop_edge(mut g: Graph, id: u64) {
     g.live -= 1
 }
 
-priv fn detach_entity(mut g: Graph, e: Entity) {
+priv fn report_incident(mut log: RemovalLog, pair: Pair) {
+    record_removal(mut log, .Pair { source: pair.source, relation: pair.relation, target: pair.target })
+}
+
+priv fn detach_entity(mut g: Graph, e: Entity, mut log: RemovalLog) {
     if g.live == 0 { return }
+    let detailed = log.limit != 0 && log.detail == .IncidentPairs
     // A self-link disappears from both chains at once.
     let id = chain_at(g.outgoing, e).first
     while id != 0 {
         let next = g.edges[id - 1].next_out
+        if detailed { report_incident(mut log, g.edges[id - 1].pair) }
         drop_edge(mut g, id)
         id = next
     }
     id = chain_at(g.incoming, e).first
     while id != 0 {
         let next = g.edges[id - 1].next_in
+        if detailed { report_incident(mut log, g.edges[id - 1].pair) }
         drop_edge(mut g, id)
         id = next
     }
