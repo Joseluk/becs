@@ -22,6 +22,9 @@ edge. Unlinking a missing pair fails. Stale endpoints cannot modify the graph.
 an optional target for an exclusive or tree relation. Use `each_target(source,
 key)` or `each_source(key, target)` to iterate adjacency in insertion order.
 The callbacks borrow the world. `pair_count()` counts all live edges.
+`in_degree(e)` and `out_degree(e)` count incoming and outgoing links across
+all relation kinds in constant expected time. A self-link contributes one
+to each count. A stale entity has zero links.
 
 Use `Filter.pair(key, target)` to require a specific target generation, or
 `Filter.related(key)` to require any target. Each source occurs at most once.

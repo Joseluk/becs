@@ -20,6 +20,7 @@ priv struct Subject {
 priv struct Chain {
     first: u64 = 0
     last: u64 = 0
+    count: u64 = 0
 }
 
 @derive(Copy)
@@ -76,6 +77,8 @@ priv fn insert_pair(mut g: Graph, pair: Pair) {
     }
     outgoing.last = id
     incoming.last = id
+    outgoing.count += 1
+    incoming.count += 1
     g.outgoing.insert(pair.source, outgoing)
     g.incoming.insert(pair.target, incoming)
     g.lookup.insert(pair, id)
@@ -91,12 +94,11 @@ priv fn detach(
         chains.remove(e)
         return
     }
-    if prev == 0 || next == 0 {
-        let chain = chains.get_cloned(e) ?? Chain {}
-        if prev == 0 { chain.first = next }
-        if next == 0 { chain.last = prev }
-        chains.insert(e, chain)
-    }
+    let chain = chains.get_cloned(e) ?? Chain {}
+    if prev == 0 { chain.first = next }
+    if next == 0 { chain.last = prev }
+    chain.count -= 1
+    chains.insert(e, chain)
     if prev != 0 {
         if incoming { edges[prev - 1].next_in = next } else { edges[prev - 1].next_out = next }
     }

@@ -17,12 +17,18 @@ pub struct Filter {
     priv rows: Vec<Condition>
     priv templates: bool = false
     priv versioned: bool = false
+    priv indexed: bool = false
 }
 
 pub fn Filter.new() -> Filter { Filter { required: [], excluded: [], rows: [] } }
 
 pub fn Filter.with(move f: Filter, c: Component) -> Filter {
-    if c.pool == 0 { f.required.push(c) } else { f.rows.push(.Present(c)) }
+    if c.pool == 0 {
+        f.required.push(c)
+    } else {
+        f.indexed = true
+        f.rows.push(.Present(c))
+    }
     move f
 }
 
@@ -34,6 +40,7 @@ pub fn Filter.without(move f: Filter, c: Component) -> Filter {
 /// Require a component inserted strictly after the cursor, regardless of later edits.
 pub fn Filter.added(move f: Filter, c: Component, since: u64) -> Filter {
     f.versioned = true
+    if c.pool != 0 { f.indexed = true }
     if c.pool == 0 { f.required.push(c) }
     f.rows.push(.Added { key: c, since })
     move f
@@ -42,6 +49,7 @@ pub fn Filter.added(move f: Filter, c: Component, since: u64) -> Filter {
 /// Require a component inserted or written strictly after the cursor.
 pub fn Filter.changed(move f: Filter, c: Component, since: u64) -> Filter {
     f.versioned = true
+    if c.pool != 0 { f.indexed = true }
     if c.pool == 0 { f.required.push(c) }
     f.rows.push(.Changed { key: c, since })
     move f
@@ -49,6 +57,7 @@ pub fn Filter.changed(move f: Filter, c: Component, since: u64) -> Filter {
 
 /// Require a link to this exact generation of the target.
 pub fn Filter.pair(move f: Filter, relation: Relation, target: Entity) -> Filter {
+    f.indexed = true
     f.rows.push(.Linked { relation, target })
     move f
 }

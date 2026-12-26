@@ -46,6 +46,9 @@ bound before the next query. Full-column writes still take one stamp.
 ## Batches
 
 * `w.count(q)` counts matches. With only table terms it sums table lengths.
+  For a required sparse key or an exact relation target it can start from
+  the smaller mandatory set instead. The choice uses current sizes on each
+  call, including after relinking and slot reuse.
 * `w.first(q)` returns the first matching entity in batch order or `.None`.
   It stops at the first match. Structural edits can change which entity comes first.
 * `w.each(q, size) { b => ... }` reads nonempty, contiguous runs of up to
@@ -63,8 +66,11 @@ bound before the next query. Full-column writes still take one stamp.
   arrival version so a later migration cannot inherit a write that preceded it.
   Partial writes stamp only matching rows. The [allocation test](../pkg/becs/query/change_tests.blood)
   checks the dense update path with a zero-allocation budget.
-* `w.ordered(q)` allocates and sorts the matches by ascending entity index.
-  Use this when the result must be independent of migration history.
+* `w.ordered(q)` returns a vector in ascending entity index order, independent
+  of table history. `w.ordered_into(q, mut ids)` clears and reuses an existing
+  vector. For dense table-only queries covering at least a quarter of issued
+  slots, becs visits slots directly in order. Other plans collect candidates
+  and sort only the matches. This optimization does not change batch order.
 
 ## Starting from sparse members
 

@@ -168,6 +168,7 @@ test "many and exclusive edges agree with an adjacency matrix" (seed: u64) {
                         if matrix[b * n + a] != 0 { reverse += 1 }
                     }
                     assert forward == expected
+                    assert w.out_degree(ids[a]) == expected
                     last = 0
                     let back = w.each_source(r, ids[a]) { e =>
                         let stamp = matrix[(e.index().to_u64() - 1) * n + a]
@@ -175,6 +176,7 @@ test "many and exclusive edges agree with an adjacency matrix" (seed: u64) {
                         last = stamp
                     }
                     assert back == reverse
+                    assert w.in_degree(ids[a]) == reverse
                     total += forward
                 }
                 assert total == w.pair_count()

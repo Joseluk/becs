@@ -22,6 +22,18 @@ pub fn Relation.kind(r: Relation) -> RelationKind { r.kind }
 
 pub fn World.pair_count(w: World) -> u64 { w.graph.lookup.len() }
 
+/// Count all links into e, across relationship kinds. A self-link counts once.
+pub fn World.in_degree(w: World, e: Entity) -> u64 {
+    let .Some(chain) = w.graph.incoming.get_cloned(e) else { return 0 }
+    chain.count
+}
+
+/// Count all links out of e, across relationship kinds.
+pub fn World.out_degree(w: World, e: Entity) -> u64 {
+    let .Some(chain) = w.graph.outgoing.get_cloned(e) else { return 0 }
+    chain.count
+}
+
 /// Insert an edge once. Validate the replacement before changing an exclusive edge.
 pub fn World.link(mut w: World, source: Entity, relation: Relation, target: Entity) -> bool {
     if !w.alive(source) || !w.alive(target) || !registered(w.graph, relation) { return false }

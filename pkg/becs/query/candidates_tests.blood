@@ -1,0 +1,122 @@
+namespace becs
+
+priv fn compare_traversals(w: World, q: Query) {
+    // The ordinary table scan is independent of count and ordered collection.
+    let reference = Vec.new<Entity>()
+    let n = w.each(q, 9) { batch =>
+        for e in batch.entities() { reference.push(e) }
+    }
+    assert w.first(q) == reference.get_cloned(0)
+    reference.sort_by { a, b => a.index().cmp(b.index()) }
+    assert n == reference.len() && w.count(q) == n
+    assert w.ordered(q) == reference
+}
+
+test "candidate selection tracks changing cardinalities and exact relation kinds" (seed: u64) {
+    let w = World.new()
+    let x = w.register(.Table)
+    let active = w.register_words(.Sparse, 0)
+    let rare = w.register(.Sparse)
+    let follows = w.relation(.Many)
+    let neutral = w.relation(.Many)
+    let root = spawn_one(mut w)
+    let q = w.query(Filter.new().with(active).pair(follows, root).with(rare).with(x))
+    let links = w.query(Filter.new().pair(follows, root))
+    let tagged = w.query(Filter.new().with(active))
+    let edited = w.query(Filter.new().changed(rare, 0))
+    let added = w.query(Filter.new().added(rare, 0))
+    let table = w.query(Filter.new().with(x))
+    let ids = Vec.with_capacity<Entity>(257)
+    let state = seed
+    for i in 0u64..257 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if i % 2 == 0 { assert w.set(e, x, i) }
+        if i % 3 == 0 { assert w.link(e, follows, root) }
+        if i % 8 == 0 { assert w.link(e, neutral, root) }
+        if i % 7 == 0 { assert w.add(e, active) && w.set(e, rare, i) }
+    }
+    for _ in 0..32 {
+        assert w.since(edited, w.version()) && w.since(added, w.version())
+        for _ in 0..64 {
+            let i = draw(mut state, ids.len())
+            let e = ids[i]
+            match draw(mut state, 8) {
+                0 => { assert w.link(e, neutral, root) },
+                1 => { assert w.link(e, follows, root) },
+                2 => { let _ = w.unlink(e, follows, root) },
+                3 => { assert w.set(e, x, i) },
+                4 => { assert w.add(e, active) },
+                5 => { let _ = w.remove(e, active) },
+                6 => { assert w.set(e, rare, i) },
+                _ => {
+                    assert w.despawn(e)
+                    ids[i] = spawn_one(mut w)
+                    assert w.in_degree(e) == 0 && w.out_degree(e) == 0
+                },
+            }
+        }
+        assert w.in_degree(root) == w.pair_count()
+        compare_traversals(w, q)
+        compare_traversals(w, links)
+        compare_traversals(w, tagged)
+        compare_traversals(w, edited)
+        compare_traversals(w, added)
+        compare_traversals(w, table)
+    }
+    assert w.despawn(root)
+    let next = spawn_one(mut w)
+    assert w.link(ids[0], follows, next)
+    assert w.count(links) == 0 && w.ordered(links).is_empty()
+    assert w.in_degree(next) == 1 && w.in_degree(root) == 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn collect_reusing(w: World, q: Query, mut out: Vec<Entity>) {
+    w.ordered_into(q, mut out)
+}
+
+test "canonical collection reuses capacity and handles sparse slots and released plans" {
+    let w = World.new()
+    let key = w.register(.Table)
+    let tag = w.register_words(.Sparse, 0)
+    let q = w.query(Filter.new().with(key))
+    let tagged = w.query(Filter.new().with(tag))
+    let ids = Vec.with_capacity<Entity>(513)
+    for i in 0u64..513 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.set(e, key, i)
+        if i % 8 == 0 { assert w.add(e, tag) }
+    }
+    let out = Vec.with_capacity<Entity>(513)
+    collect_reusing(w, q, mut out)
+    assert out == ids
+    for i in 0..ids.len() {
+        if i % 8 != 0 { assert w.despawn(ids[i]) }
+    }
+    for i in 0..17 {
+        assert w.remove(ids[i * 8], key) && w.set(ids[i * 8], key, i)
+    }
+    collect_reusing(w, q, mut out)
+    assert out.len() == 65 && out == w.ordered(tagged)
+    for i in 0..out.len() { assert out[i] == ids[8 * i] }
+    assert w.release_query(q)
+    collect_reusing(w, q, mut out)
+    assert out.is_empty()
+}
+
+test "self links count once in each direction and disappear when detached" {
+    let w = World.new()
+    let r = w.relation(.Many)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    assert w.link(a, r, a) && w.link(a, r, b) && w.link(a, r, c)
+    assert w.in_degree(a) == 1 && w.out_degree(a) == 3
+    assert w.unlink(a, r, b)
+    assert w.in_degree(b) == 0 && w.out_degree(a) == 2
+    assert w.unlink(a, r, a)
+    assert w.in_degree(a) == 0 && w.out_degree(a) == 1
+    assert w.despawn(c) && w.out_degree(a) == 0
+}
