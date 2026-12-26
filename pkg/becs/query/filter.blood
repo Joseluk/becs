@@ -8,6 +8,14 @@ priv enum Condition {
     Changed { key: Component, since: u64 }
     Linked { relation: Relation, target: Entity }
     Related(Relation)
+    NotLinked { relation: Relation, target: Entity }
+    Unrelated(Relation)
+    Any(u64)
+}
+
+priv struct Alternatives {
+    dense: Vec<Component>
+    sparse: Vec<Component>
 }
 
 /// A conjunction of component terms. Empty filters match every ordinary entity.
@@ -18,6 +26,7 @@ pub struct Filter {
     priv templates: bool = false
     priv versioned: bool = false
     priv indexed: bool = false
+    priv alternatives: Vec<Alternatives> = []
 }
 
 pub fn Filter.new() -> Filter { Filter { required: [], excluded: [], rows: [] } }
@@ -34,6 +43,18 @@ pub fn Filter.with(move f: Filter, c: Component) -> Filter {
 
 pub fn Filter.without(move f: Filter, c: Component) -> Filter {
     if c.pool == 0 { f.excluded.push(c) } else { f.rows.push(.Absent(c)) }
+    move f
+}
+
+/// Require at least one key in this group. Groups compose by conjunction.
+/// A group with no keys cannot match. A match appears only once.
+pub fn Filter.any_of(move f: Filter, keys: [Component]) -> Filter {
+    let group = Alternatives { dense: [], sparse: [] }
+    for key in keys {
+        if key.pool == 0 { group.dense.push(key) } else { group.sparse.push(key) }
+    }
+    if !group.sparse.is_empty() { f.rows.push(.Any(f.alternatives.len())) }
+    f.alternatives.push(move group)
     move f
 }
 
@@ -68,6 +89,18 @@ pub fn Filter.related(move f: Filter, relation: Relation) -> Filter {
     move f
 }
 
+/// Exclude only sources of an exact pair, including the target generation.
+pub fn Filter.without_pair(move f: Filter, relation: Relation, target: Entity) -> Filter {
+    f.rows.push(.NotLinked { relation, target })
+    move f
+}
+
+/// Require no outgoing edge of this kind.
+pub fn Filter.unrelated(move f: Filter, relation: Relation) -> Filter {
+    f.rows.push(.Unrelated(relation))
+    move f
+}
+
 /// Include template entities alongside ordinary instances.
 pub fn Filter.include_prefabs(move f: Filter) -> Filter {
     f.templates = true
@@ -81,6 +114,21 @@ pub fn Filter.prefabs_only(move f: Filter) -> Filter {
     move f
 }
 
+priv fn any_in_table(group: Alternatives, t: Table) -> bool {
+    for key in group.dense {
+        if column_index(t, key).is_some() { return true }
+    }
+    false
+}
+
+priv fn any_on_entity(group: Alternatives, t: Table, pools: Vec<Sparse>, row: u64) -> bool {
+    if any_in_table(group, t) { return true }
+    for key in group.sparse {
+        if find_change(t, pools, row, key).is_some() { return true }
+    }
+    false
+}
+
 priv fn matches_table(f: Filter, t: Table) -> bool {
     if !f.templates && column_index(t, prefab_tag()).is_some() { return false }
     for c in f.required {
@@ -88,6 +136,9 @@ priv fn matches_table(f: Filter, t: Table) -> bool {
     }
     for c in f.excluded {
         if column_index(t, c).is_some() { return false }
+    }
+    for group in f.alternatives {
+        if group.sparse.is_empty() && !any_in_table(group, t) { return false }
     }
     true
 }
@@ -152,6 +203,11 @@ priv fn matches_row(f: Filter, t: Table, pools: Vec<Sparse>, graph: Graph, row: 
                 graph.lookup.contains(Pair { source: t.entities[row], relation, target })
             },
             .Related(r) => has_target(graph, t.entities[row], r),
+            .NotLinked { relation, target } => {
+                !graph.lookup.contains(Pair { source: t.entities[row], relation, target })
+            },
+            .Unrelated(r) => !has_target(graph, t.entities[row], r),
+            .Any(i) => any_on_entity(f.alternatives[i], t, pools, row),
             .Added { key, since } => {
                 let .Some(change) = find_change(t, pools, row, key) else { return false }
                 newer(change.added, since)

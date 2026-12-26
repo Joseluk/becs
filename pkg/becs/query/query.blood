@@ -34,10 +34,7 @@ pub fn World.since(mut w: World, q: Query, cursor: u64) -> bool {
         term = match term {
             .Added { key, .. } => .Added { key, since: cursor },
             .Changed { key, .. } => .Changed { key, since: cursor },
-            .Present(c) => .Present(c),
-            .Absent(c) => .Absent(c),
-            .Linked { relation, target } => .Linked { relation, target },
-            .Related(r) => .Related(r),
+            _ => term,
         }
     }
     true
@@ -82,6 +79,13 @@ priv fn next_span(
     let hi = lo + 1
     while hi < limit && matches_row(f, t, pools, graph, hi) { hi += 1 }
     .Some(Span { start: lo, end: hi })
+}
+
+/// Test one complete identity without scanning the query or allocating a list.
+pub fn World.matches(w: World, q: Query, e: Entity) -> bool {
+    if !w.alive(e) { return false }
+    let .Some(plan) = w.queries.get_view(q.handle) else { return false }
+    matches_member(w, plan, e)
 }
 
 /// First in normal batch order. Stops at the first matching row without allocating.

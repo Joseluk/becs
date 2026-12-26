@@ -32,6 +32,11 @@ The latter is an existential filter. Enumerate edges with `each_target` when
 the unit of work is the pair. For a known target with few incoming edges,
 `each_source` avoids a scan of all matching table rows.
 
+`without_pair(key, target)` excludes one specific target generation, allowing
+links to other targets. `unrelated(key)` requires no outgoing links of that
+kind. Once a target is deleted, excluding its old handle allows every source,
+including entities linked to a new generation of the same slot.
+
 ## Removal and costs
 
 `despawn(e)` detaches incoming and outgoing links. Neighbors survive.

@@ -1,0 +1,101 @@
+namespace becs
+
+test "disjunctions between mixed keys stay live as tables and pools change" (seed: u64) {
+    let w = World.new()
+    let a = w.register(.Table)
+    let b = w.register(.Table)
+    let c = w.register(.Sparse)
+    let d = w.register(.Sparse)
+    let f = Filter.new().any_of([a, b]).any_of([b, c]).any_of([c, d]).without(d)
+    let q = w.query(move f)
+    let either = w.query(Filter.new().any_of([a, a, b]))
+    let missing = w.query(Filter.new().any_of([]))
+    let state = seed
+    let ids = Vec.with_capacity<Entity>(65)
+    let keys: [Component; 4] = [a, b, c, d]
+    for _ in 0..65 { ids.push(spawn_one(mut w)) }
+    for frame in 0u64..96 {
+        for _ in 0..13 {
+            let i = draw(mut state, ids.len())
+            let e = ids[i]
+            let index = draw(mut state, 5)
+            if index == 4 {
+                assert w.despawn(e)
+                ids[i] = spawn_one(mut w)
+                assert !w.matches(q, e) && !w.matches(either, e)
+            } else {
+                let key = keys[index]
+                if w.has(e, key) { assert w.remove(e, key) } else { assert w.set(e, key, frame) }
+            }
+        }
+        let expected = Vec.new<Entity>()
+        let dense = Vec.new<Entity>()
+        for e in ids {
+            let first = w.has(e, a) || w.has(e, b)
+            let second = w.has(e, b) || w.has(e, c)
+            let third = w.has(e, c) || w.has(e, d)
+            let ok = first && second && third && !w.has(e, d)
+            assert w.matches(q, e) == ok
+            assert w.matches(either, e) == first
+            if ok { expected.push(e) }
+            if first { dense.push(e) }
+        }
+        assert w.ordered(q) == expected
+        assert w.ordered(either) == dense
+        assert w.count(missing) == 0
+        compare_traversals(w, q)
+        compare_traversals(w, either)
+        if frame % 11 == 0 { w.trim_empty() }
+    }
+    assert w.release_query(q)
+    for e in ids { assert !w.matches(q, e) }
+}
+
+test "negative relationship filters distinguish no links and no link to this target" {
+    let w = World.new()
+    let r = w.relation(.Many)
+    let other = w.relation(.Exclusive)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let tag = w.register_words(.Sparse, 0)
+    let q = w.query(Filter.new().without_pair(r, a).related(r))
+    let none = w.query(Filter.new().unrelated(r).with(tag))
+    let either = w.query(Filter.new().without_pair(r, a).any_of([tag]))
+    assert w.add(b, tag) && w.add(c, tag)
+    assert w.link(b, r, a) && w.link(c, r, b) && w.link(c, other, a)
+    assert w.first(q) == .Some(c) && w.count(none) == 0
+    assert w.matches(either, c) && !w.matches(either, b)
+    assert w.despawn(a)
+    let next = spawn_one(mut w)
+    assert w.matches(none, b)
+    assert w.link(b, r, next)
+    assert w.count(q) == 2 && w.count(either) == 2
+    assert w.count(none) == 0 && w.since(q, 9)
+    assert w.matches(q, c) && w.matches(q, b)
+}
+
+test "a mixed group intersects added terms and never multiplies a batch" {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Sparse)
+    let z = w.register(.Table)
+    let q = w.query(Filter.new().any_of([x, y]).added(z, 0))
+    let all = w.query(Filter.new().with(z))
+    for i in 0u64..96 {
+        let e = spawn_one(mut w)
+        if i % 2 == 0 { assert w.set(e, x, i) }
+        if i % 3 == 0 { assert w.set(e, y, i) }
+        assert w.set(e, z, 42)
+    }
+    assert w.count(q) == 64 && w.count(all) == 96
+    assert w.update(q, z, 7) { _, mut words => for v in mut words { v += 1 } } == 64
+    let checks = w.each(all, 1) { b =>
+        let e = b.entities()[0]
+        let i = e.index() - 1
+        let expected = if i % 2 == 0 || i % 3 == 0 { 43u64 } else { 42u64 }
+        assert w.get(e, z) == .Some(expected)
+    }
+    assert checks == 96
+    assert w.since(q, w.version()) && w.count(q) == 0
+}

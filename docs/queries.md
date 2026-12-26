@@ -28,6 +28,12 @@ optional column directly in the callback by leaving it out of the filter.
 Use [relation terms](relations.md) to require an exact target or any target.
 These also operate on individual rows and can split a table into shorter runs.
 
+Use `any_of([a, b])` to require at least one of two components. A second
+group adds another requirement. For example, `Filter.new().any_of([a, b]).any_of([c, d])`
+requires one member of each group. A group can mix storage kinds. Matching
+two alternatives still yields one entity. Empty groups match nothing.
+Groups with only table keys are resolved once per archetype.
+
 Capture `let cursor = w.version()` before writing. The added filter checks
 insertion after that cursor. Changed also checks overwrites, even if the bits
 were equal. Removing and re-adding counts as an insertion. Removed values
@@ -51,6 +57,8 @@ bound before the next query. Full-column writes still take one stamp.
   call, including after relinking and slot reuse.
 * `w.first(q)` returns the first matching entity in batch order or `.None`.
   It stops at the first match. Structural edits can change which entity comes first.
+* `w.matches(q, e)` checks a single handle against exactly the same predicate
+  without scanning. A stale entity or a released query gives false.
 * `w.each(q, size) { b => ... }` reads nonempty, contiguous runs of up to
   `size` matching entities. Size zero or a released query visits no rows.
 * `b.len()` counts rows. `b.entities()` gives handles in column order.
