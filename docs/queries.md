@@ -37,6 +37,8 @@ This avoids losing writes at exhaustion.
 ## Batches
 
 * `w.count(q)` counts matches. With only table terms it sums table lengths.
+* `w.first(q)` returns the first matching entity in batch order or `.None`.
+  It stops at the first match. Structural edits can change which entity comes first.
 * `w.each(q, size) { b => ... }` reads nonempty, contiguous runs of up to
   `size` matching entities. Size zero or a released query visits no rows.
 * `b.len()` counts rows. `b.entities()` gives handles in column order.

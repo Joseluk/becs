@@ -23,6 +23,7 @@ pub struct Schedule<K> {
     priv stage_by_id: Vec<u64>
     priv history: Vec<AccessHistory<K>>
     priv pending: Vec<u64>
+    priv floor: u64 = 0
 }
 
 pub fn Schedule.new<K: Eq + Copy>() -> Schedule<K> {
@@ -32,6 +33,12 @@ pub fn Schedule.new<K: Eq + Copy>() -> Schedule<K> {
 pub fn Schedule.len<K>(s: Schedule<K>) -> u64 { s.stage_by_id.len() }
 pub fn Schedule.is_empty<K>(s: Schedule<K>) -> bool { s.stage_by_id.is_empty() }
 pub fn Schedule.stage_count<K>(s: Schedule<K>) -> u64 { s.stages.len() }
+
+/// Every later registration must wait for all systems registered so far.
+/// A barrier creates no empty stage and does not change existing placements.
+pub fn Schedule.barrier<K>(mut s: Schedule<K>) {
+    s.floor = s.stages.len()
+}
 
 /// Borrow the IDs in registration order. Stages start at zero.
 pub fn Schedule.stage<K>(s: Schedule<K>, index: u64) -> Option<[SystemId]> {
@@ -71,7 +78,7 @@ priv fn Schedule.place<K: Eq + Copy>(
 ) -> SystemId {
     // Collect all constraints before publishing any access. A system that
     // reads and writes the same key must never wait for itself.
-    let stage = earliest
+    let stage = std.num.max(earliest, s.floor)
     s.pending.clear()
     for key in reads {
         let i = s.key_index(key)

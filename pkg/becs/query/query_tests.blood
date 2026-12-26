@@ -7,7 +7,7 @@ test "cached queries follow new, emptied and refilled tables and can be released
     let all = w.query(Filter.new())
     let only = w.query(Filter.new().with(x).without(y))
     let both = w.query(Filter.new().with(x).with(y))
-    assert w.count(all) == 0
+    assert w.count(all) == 0 && w.first(all).is_none()
     let a = spawn_one(mut w)
     let b = spawn_one(mut w)
     assert w.count(all) == 2 && w.count(only) == 0
@@ -27,6 +27,7 @@ test "cached queries follow new, emptied and refilled tables and can be released
     assert !w.release_query(copy)
     let next = w.query(Filter.new().with(x))
     assert w.count(next) == 1 && w.count(copy) == 0
+    assert w.first(next) == .Some(a) && w.first(copy).is_none()
     assert !w.since(copy, 0)
     assert w.each(copy, 2) { _ => assert false } == 0
     assert w.update(copy, x, 2) { _, mut _ => assert false } == 0
@@ -90,6 +91,7 @@ test "sparse filters split dense writes into contiguous runs" {
     }
     let before = w.version()
     let count = w.count(q)
+    assert w.first(q) == .Some(ids[1])
     let n = w.update(q, x, 3) { batch, mut data =>
         assert batch.column(x).is_none() && batch.words(0, x).is_none()
         let .Some(ys) = batch.column(y) else {

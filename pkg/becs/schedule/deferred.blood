@@ -5,6 +5,13 @@ pub trait Systems {
     fn evaluate(s: Self, w: World, id: SystemId) -> Commands from {}
 }
 
+/// A stage can reorder independent registrations. Use the ID to associate
+/// the result with a system, independently of its position in the output.
+pub struct SystemReport {
+    pub id: SystemId
+    pub commands: Report
+}
+
 // The stage is read-only while systems run. par_map returns buffers in input
 // order, so its work-stealing order cannot affect the order of world edits.
 priv fn evaluate_stage<S: Systems + std.Shareable>(
@@ -18,11 +25,14 @@ priv fn evaluate_stage<S: Systems + std.Shareable>(
 /// stage order, then registration order within a stage.
 pub fn Schedule.run_deferred<K, S: Systems + std.Shareable>(
     s: Schedule<K>, mut w: World, systems: S
-) -> Vec<Report> needs { std.tasks.Tasks } {
-    let reports = Vec.with_capacity<Report>(s.len())
+) -> Vec<SystemReport> needs { std.tasks.Tasks } {
+    let reports = Vec.with_capacity<SystemReport>(s.len())
     for stage in s.stages {
         let buffers = evaluate_stage(w, stage, systems)
-        for buffer in mut buffers { reports.push(w.flush(mut buffer)) }
+        for i in 0..buffers.len() {
+            let commands = w.flush(mut buffers[i])
+            reports.push(SystemReport { id: stage[i], commands: move commands })
+        }
     }
     move reports
 }

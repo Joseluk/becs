@@ -36,6 +36,7 @@ again starts at the beginning.
 | `plan.len() -> u64`, `plan.is_empty() -> bool` | Count registered systems. Each registration gets a new ID, even with identical accesses. |
 | `id.index() -> u64` | Stable, zero-based position in registration order. |
 | `plan.stage_count() -> u64` | Count nonempty stages. An empty plan has zero. |
+| `plan.barrier()` | Place all future registrations after the current stages. Repeated barriers add no empty stage. |
 | `plan.stage(i) -> Option<[SystemId]>` | Borrow a read-only slice of IDs. Indices start at zero. Out of range gives `.None`. |
 
 Use `add_after` for sequencing that access alone cannot express. For example,
@@ -76,10 +77,20 @@ the task layer and available parallelism.
 Each system sees the same state at the beginning of its stage. All the
 stage's tasks finish before any command runs. Flush then visits buffers in
 registration order. The next stage sees their cumulative effects. The
-returned reports follow that same stage and registration order. Rejected
+returned `SystemReport` values follow that same stage and registration order.
+Read `result.id` and `result.commands` together. The position in the result
+vector can differ from the system's registration index. Rejected
 commands are reported and the remaining commands still run. A system that
 needs a prior write must declare that dependency. Include structural changes,
 relationships and any other shared resources in the keys you choose.
+
+Adding a table component to one entity can change the first row in another
+system's query, even when the systems declare different component keys.
+Use `plan.barrier()` after structural edits if a later phase needs to see
+their effect. Alternatively, declare a shared structural resource or select
+by canonical identity with `world.ordered(query)`. Compare the pooled mode
+to the same staged algorithm with an inline layer. An immediate serial
+callback can observe intermediate state within a stage.
 
 This mode allocates command buffers and reports. For a streaming in-place
 kernel, use the direct batch API. The [stage tests](../pkg/becs/schedule/deferred_tests.blood)

@@ -74,6 +74,18 @@ priv fn next_span(
     .Some(Span { start: lo, end: hi })
 }
 
+/// First in normal batch order. Stops at the first matching row without allocating.
+pub fn World.first(w: World, q: Query) -> Option<Entity> {
+    let .Some(plan) = w.queries.get_view(q.handle) else { return .None }
+    for id in plan.tables {
+        let t = w.tables[id]
+        if next_span(plan.filter, t, w.pools, w.graph, 0, 1) is .Some(span) {
+            return .Some(t.entities[span.start])
+        }
+    }
+    .None
+}
+
 pub fn World.count(w: World, q: Query) -> u64 {
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let n = 0u64

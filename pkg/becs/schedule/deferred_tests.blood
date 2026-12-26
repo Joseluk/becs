@@ -43,7 +43,7 @@ priv fn run_chain() -> u64 needs { std.tasks.Tasks } {
     let systems = ChainSystems { first, sum, second, last, x, y, total, e }
     let reports = plan.run_deferred(mut w, systems)
     assert reports.len() == 4 && plan.stage_count() == 4
-    for report in reports { assert report.applied == 1 && report.rejected.is_empty() }
+    for report in reports { assert report.commands.applied == 1 && report.commands.rejected.is_empty() }
     w.get(e, total) ?? 0
 }
 
@@ -84,7 +84,7 @@ priv fn run_group() -> u64 needs { std.tasks.Tasks } {
     let systems = GroupSystems { keys: move keys, sum, total, e }
     let reports = plan.run_deferred(mut w, systems)
     assert reports.len() == 65
-    for report in reports { assert report.applied == 1 && report.rejected.is_empty() }
+    for report in reports { assert report.commands.applied == 1 && report.commands.rejected.is_empty() }
     // Versions observe registration order even if the tasks finish out of order.
     for i in 0..systems.keys.len() {
         let .Some(change) = w.change_of(e, systems.keys[i]) else {
@@ -103,4 +103,65 @@ test "inline and pooled deferred stages use identical barriers and commit order"
     let c = provide { std.tasks.Tasks.Deterministic } { run_group() }
     let d = provide { std.tasks.PoolTasks } { run_group() }
     assert c == 2080 && c == d
+}
+
+priv struct Selection {
+    edit: SystemId
+    select: SystemId
+    first: Entity
+    query: Query
+    tag: Component
+    picked: Component
+}
+
+impl Systems for Selection {
+    fn evaluate(s: Selection, w: World, id: SystemId) -> Commands {
+        let edits = Commands.new()
+        if id == s.edit {
+            edits.add(s.first, s.tag)
+        } else if id == s.select {
+            if w.first(s.query) is .Some(e) { edits.add(e, s.picked) }
+        }
+        move edits
+    }
+}
+
+priv fn select_first(after_edit: bool) -> u32 needs { std.tasks.Tasks } {
+    let w = World.new()
+    let x = w.register(.Table)
+    let tag = w.register_words(.Table, 0)
+    let picked = w.register_words(.Sparse, 0)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    assert w.set(a, x, 1) && w.set(b, x, 2)
+    let query = w.query(Filter.new().with(x))
+    let plan = Schedule.new<Component>()
+    plan.barrier()
+    let edit = plan.add([], [tag])
+    let read = plan.add([tag], [])
+    if after_edit {
+        plan.barrier()
+        plan.barrier()
+    }
+    let select = plan.add([x], [picked])
+    let systems = Selection { edit, select, first: a, query: move query, tag, picked }
+    let reports = plan.run_deferred(mut w, systems)
+    assert reports.len() == 3 && reports[0].id == edit
+    if after_edit {
+        assert plan.stage_count() == 3
+        assert reports[1].id == read && reports[2].id == select
+    } else {
+        assert plan.stage_count() == 2
+        assert reports[1].id == select && reports[2].id == read
+    }
+    assert w.has(a, picked) != w.has(b, picked)
+    if w.has(a, picked) { a.index() } else { b.index() }
+}
+
+test "barriers order structural effects and reports identify reordered systems" {
+    provide { std.tasks.PoolTasks } {
+        // Adding a table tag to a moves b into a's old position.
+        assert select_first(false) == 1
+        assert select_first(true) == 2
+    }
 }
