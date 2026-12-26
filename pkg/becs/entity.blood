@@ -117,6 +117,13 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
         drop_sparse(mut w, e, pool)
     }
     erase_row(mut w, w.slots[i].table, w.slots[i].row.to_u64())
+    retire_identity(mut w, e)
+    true
+}
+
+priv fn retire_identity(mut w: World, e: Entity) {
+    let i = e.slot.to_u64() - 1
+    w.slots[i].sparse = 0
     w.slots[i].table = VACANT
     if e.version != std.u32.MAX {
         w.slots[i].generation = e.version + 1
@@ -127,18 +134,21 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
     }
     w.count -= 1
     if w.removals.limit != 0 { record_removal(mut w.removals, .Despawn(e)) }
-    true
 }
 
 /// Remove every live entity, including prefabs. Keep registrations, queries,
 /// capacity and generation history. Release in descending slot order so
 /// subsequent spawns reuse the lowest newly vacated index first.
 pub fn World.clear(mut w: World) {
+    if w.is_empty() { return }
+    let detailed = w.graph.live != 0 && w.removals.limit != 0 && w.removals.detail == .IncidentPairs
+    if !detailed { clear_storage(mut w) }
     let i = w.slots.len()
     while i != 0 && !w.is_empty() {
         let slot = w.slots[i - 1]
         if slot.table != VACANT {
-            w.despawn(Entity { slot: i.to_u32(), version: slot.generation })
+            let e = Entity { slot: i.to_u32(), version: slot.generation }
+            if detailed { let _ = w.despawn(e) } else { retire_identity(mut w, e) }
         }
         i -= 1
     }

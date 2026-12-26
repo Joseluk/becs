@@ -1,0 +1,46 @@
+namespace becs
+
+priv fn clear_column(mut col: Column) {
+    col.data.clear()
+    col.changes.clear()
+    col.blocks.clear()
+    col.full_write = 0
+    col.latest = Change { added: 0, written: 0 }
+}
+
+priv fn clear_index(mut index: AdjacencyIndex) {
+    index.direct.clear()
+    index.spill.clear()
+    index.used = 0
+}
+
+// At a whole-world barrier the destination of every row is known. Discard
+// the columns together rather than repeatedly filling holes with other rows
+// that are about to be removed as well.
+priv fn clear_storage(mut w: World) {
+    for t in mut w.tables {
+        if t.entities.is_empty() { continue }
+        t.entities.clear()
+        t.entered.clear()
+        for col in mut t.columns { clear_column(mut col) }
+    }
+    for mask in mut w.occupied { mask = 0 }
+    for pool in mut w.pools {
+        if pool.entities.is_empty() { continue }
+        pool.page_count = 0
+        pool.near.clear()
+        pool.far.clear()
+        pool.links.clear()
+        pool.entities.clear()
+        clear_column(mut pool.column)
+    }
+    if w.graph.live != 0 {
+        clear_index(mut w.graph.outgoing)
+        clear_index(mut w.graph.incoming)
+        w.graph.many.clear()
+        w.graph.exclusive.clear()
+        w.graph.edges.clear()
+        w.graph.free = 0
+        w.graph.live = 0
+    }
+}

@@ -29,3 +29,29 @@ toolchain, host and build flags.
 The ordered probe additionally compares the entire last vector to the
 original identity sequence. Each scenario includes the edits necessary to
 change its result or the state it reads. No pass rebuilds the query.
+
+## Large world and clear
+
+The [desktop scale probe](scale.blood) stores a million source entities,
+a shared target and a million exclusive links. It checks the byte count
+against the format, compares the full image after loading, traverses every
+incoming link and verifies the sum and query count. After clearing, it
+checks the old handle is dead and the lowest slot is reused with the next
+generation. The fourth output field times only the clear operation.
+
+```sh
+blood run probes.scale.main --release
+blood build probes.scale.main --release -o target/scale
+python benchmarks/clear.py --baseline target/before --becs target/scale --rounds 6
+```
+
+The first three fields are `1000000 44000088 500000500000`. The process
+needs room for the live world and several tens of megabytes of checkpoint
+data. Use the smaller in-suite fixture on memory-constrained hosts.
+
+The [paired measurements](../../benchmarks/results/clear-paired.csv) use
+the [shared Windows machine and compilers](../../benchmarks/results/975b178/README.md#conditions-and-reproduction)
+on 27 December 2026. Save a release executable from `1bd2dc7` as the
+baseline. The candidate uses the bulk clear path introduced with this data.
+Across six alternating pairs the medians were 31.969 ms before and 4.727 ms
+after. Both runs use default coalesced cleanup, with no removal log enabled.

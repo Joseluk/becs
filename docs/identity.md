@@ -33,6 +33,12 @@ in a bounded world. This trades an exhausted slot for the guarantee that an old 
 cannot become valid again during that world’s lifetime. Allocation limits do not catch
 host out-of-memory conditions.
 
+Whole-world clear can retire identities independently of the storage cleanup.
+It resets column lengths and graph indexes together while preserving queries,
+registration keys and generation history. With detailed incident-pair events
+enabled, it performs individual removals to keep exactly the same event order.
+Use [memory maintenance](memory.md) to release retained buffers afterwards.
+
 ## Consumer example
 
 The [consumer test](../examples/lifecycle/lifecycle_tests.blood) exercises this API

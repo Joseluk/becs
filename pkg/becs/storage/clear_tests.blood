@@ -1,0 +1,82 @@
+namespace becs
+
+test "bulk clear agrees with descending despawn across linked sparse lists and mixed relations" (seed: u64) {
+    let state = seed
+    let w = World.with_limit(4097)
+    let x = w.register(.Table)
+    let z = w.register_words(.Table, 3)
+    let keys = Vec.with_capacity<Component>(8)
+    for _ in 0..8 { keys.push(w.register(.Sparse)) }
+    let many = w.relation(.Many)
+    let parent = w.relation(.Tree)
+    let exclusive = w.relation(.Exclusive)
+    let all = w.query(Filter.new().include_prefabs())
+    let ids = Vec.with_capacity<Entity>(1025)
+    for i in 0u64..1025 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if i % 2 == 0 { assert w.set(e, x, i) }
+        if i % 5 == 0 { assert w.set_words(e, z, [i, 1, 2]) }
+        for j in 0..draw(mut state, 9) { assert w.set(e, keys[j], j) }
+        assert w.link(e, many, e)
+        if i > 0 {
+            assert w.link(e, parent, ids[draw(mut state, i)])
+            assert w.link(e, exclusive, ids[draw(mut state, i)])
+        }
+    }
+    for i in 0..ids.len() {
+        if i % 11 == 0 { assert w.despawn(ids[i]) }
+    }
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    assert w.set(template, x, 20)
+    let .Some(checkpoint) = w.track_removals(2048) else {
+        assert false
+        return
+    }
+    let before = w.version()
+    let expected = w.snapshot().into_world()
+    let live = expected.ordered(all)
+    let i = live.len()
+    while i != 0 {
+        i -= 1
+        assert expected.despawn(live[i])
+    }
+    w.clear()
+    assert w.version() == before && w.is_empty() && w.count(all) == 0
+    assert w.stats().index_pages == 0 && w.stats().linked_records == 0
+    assert w.pair_count() == 0 && read_events(w, checkpoint) == read_events(expected, checkpoint)
+    let limits = CheckpointLimits {}
+    assert w.checkpoint(18, limits)? == expected.checkpoint(18, limits)?
+    check_rows(w)
+    for j in 0u64..1025 {
+        let a = spawn_one(mut w)
+        let b = spawn_one(mut expected)
+        assert a == b
+        assert w.set(a, x, j) && expected.set(b, x, j)
+        assert w.link(a, many, a) && expected.link(b, many, b)
+        for key in keys {
+            assert w.set(a, key, j) && expected.set(b, key, j)
+        }
+    }
+    assert w.checkpoint(18, limits)? == expected.checkpoint(18, limits)?
+    assert w.count(all) == 1025 && w.pair_count() == 1025
+}
+
+test "detailed clear keeps event order when deleting a target before its sources" {
+    let w = World.new()
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let r = w.relation(.Exclusive)
+    assert w.link(a, r, b)
+    let .Some(cursor) = w.track_removals_with(3, .IncidentPairs) else {
+        assert false
+        return
+    }
+    w.clear()
+    let events = read_events(w, cursor)
+    assert events.len() == 3 && events[0] == .Pair { source: a, relation: r, target: b }
+    assert events[1] == .Despawn(b) && events[2] == .Despawn(a)
+}
