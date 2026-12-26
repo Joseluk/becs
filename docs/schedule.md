@@ -63,12 +63,35 @@ lookup cost can become quadratic. Use keys for shared resources or component
 types, and reuse the plan. Space grows with systems, distinct keys and the
 largest single access list. Running visits each ID once without looking up keys.
 
+## Parallel reads and ordered edits
+
+Implement `becs.Systems` on a shareable context. Its
+`evaluate(context, world, id) -> becs.Commands` method reads an immutable
+world and returns an owned [command buffer](replay.md). Pass the context
+to `plan.run_deferred(mut world, systems)` inside an application-provided
+`std.tasks.Tasks` layer. With `std.tasks.PoolTasks`, the scheduler uses
+`std.tasks.par_map` for the systems of each stage. The application chooses
+the task layer and available parallelism.
+
+Each system sees the same state at the beginning of its stage. All the
+stage's tasks finish before any command runs. Flush then visits buffers in
+registration order. The next stage sees their cumulative effects. The
+returned reports follow that same stage and registration order. Rejected
+commands are reported and the remaining commands still run. A system that
+needs a prior write must declare that dependency. Include structural changes,
+relationships and any other shared resources in the keys you choose.
+
+This mode allocates command buffers and reports. For a streaming in-place
+kernel, use the direct batch API. The [stage tests](../pkg/becs/schedule/deferred_tests.blood)
+exercise the same chains and independent groups with an inline and a
+pooled layer, including the order of change versions.
+
 ## External execution
 
 Iterate `0..plan.stage_count()` and read each `plan.stage(i)`. Finish all
 work in one stage and make its writes visible before starting the next.
-The plan starts no threads and cannot verify declarations or make a world
-safe to share. Account for aliases, structural changes, deferred effects
+The stage iterator starts no threads. The plan cannot verify declarations
+or make a world safe to share. Account for aliases, structural changes, deferred effects
 and shared state outside the world. In particular, different component keys
 do not grant independent mutable access to the same world. Keep execution
 serial unless the executor can enforce safe access and synchronization.

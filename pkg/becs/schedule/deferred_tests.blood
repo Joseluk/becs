@@ -1,0 +1,106 @@
+namespace becs
+
+priv struct ChainSystems {
+    first: SystemId
+    sum: SystemId
+    second: SystemId
+    last: SystemId
+    x: Component
+    y: Component
+    total: Component
+    e: Entity
+}
+
+impl Systems for ChainSystems {
+    fn evaluate(s: ChainSystems, w: World, id: SystemId) -> Commands {
+        let edits = Commands.new()
+        if id == s.first {
+            edits.set(s.e, s.x, (w.get(s.e, s.x) ?? 0) * 2)
+        } else if id == s.sum {
+            edits.set(s.e, s.total, (w.get(s.e, s.x) ?? 0) + (w.get(s.e, s.y) ?? 0))
+        } else if id == s.second {
+            edits.set(s.e, s.y, 5)
+        } else if id == s.last {
+            edits.set(s.e, s.total, (w.get(s.e, s.total) ?? 0) + (w.get(s.e, s.y) ?? 0))
+        }
+        move edits
+    }
+}
+
+priv fn run_chain() -> u64 needs { std.tasks.Tasks } {
+    let w = World.new()
+    let x = w.register(.Table)
+    let y = w.register(.Table)
+    let total = w.register(.Table)
+    let e = spawn_one(mut w)
+    assert w.set(e, x, 2) && w.set(e, y, 3)
+    let plan = Schedule.new<Component>()
+    let first = plan.add([x], [x])
+    let sum = plan.add([x, y], [total])
+    let second = plan.add([], [y])
+    // The final reader must observe both the previous sum and the later write to y.
+    let last = plan.add([total, y], [total])
+    let systems = ChainSystems { first, sum, second, last, x, y, total, e }
+    let reports = plan.run_deferred(mut w, systems)
+    assert reports.len() == 4 && plan.stage_count() == 4
+    for report in reports { assert report.applied == 1 && report.rejected.is_empty() }
+    w.get(e, total) ?? 0
+}
+
+priv struct GroupSystems {
+    keys: Vec<Component>
+    sum: SystemId
+    total: Component
+    e: Entity
+}
+
+impl Systems for GroupSystems {
+    fn evaluate(s: GroupSystems, w: World, id: SystemId) -> Commands {
+        let edits = Commands.new()
+        if id == s.sum {
+            let value = 0u64
+            for key in s.keys { value += w.get(s.e, key) ?? 0 }
+            edits.set(s.e, s.total, value)
+        } else {
+            edits.set(s.e, s.keys[id.index()], id.index() + 1)
+        }
+        move edits
+    }
+}
+
+priv fn run_group() -> u64 needs { std.tasks.Tasks } {
+    let w = World.new()
+    let e = spawn_one(mut w)
+    let keys = Vec.new<Component>()
+    let plan = Schedule.new<Component>()
+    for _ in 0..64 {
+        let key = w.register(.Sparse)
+        keys.push(key)
+        plan.add([], [key])
+    }
+    let total = w.register(.Table)
+    let sum = plan.add(keys, [total])
+    assert plan.stage_count() == 2
+    let systems = GroupSystems { keys: move keys, sum, total, e }
+    let reports = plan.run_deferred(mut w, systems)
+    assert reports.len() == 65
+    for report in reports { assert report.applied == 1 && report.rejected.is_empty() }
+    // Versions observe registration order even if the tasks finish out of order.
+    for i in 0..systems.keys.len() {
+        let .Some(change) = w.change_of(e, systems.keys[i]) else {
+            assert false
+            return 0
+        }
+        assert change.written == i + 1
+    }
+    w.get(e, total) ?? 0
+}
+
+test "inline and pooled deferred stages use identical barriers and commit order" {
+    let a = provide { std.tasks.Tasks.Deterministic } { run_chain() }
+    let b = provide { std.tasks.PoolTasks } { run_chain() }
+    assert a == 12 && a == b
+    let c = provide { std.tasks.Tasks.Deterministic } { run_group() }
+    let d = provide { std.tasks.PoolTasks } { run_group() }
+    assert c == 2080 && c == d
+}

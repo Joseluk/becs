@@ -1,0 +1,28 @@
+namespace becs
+
+/// A read-only system context shared by tasks in a stage.
+pub trait Systems {
+    fn evaluate(s: Self, w: World, id: SystemId) -> Commands from {}
+}
+
+// The stage is read-only while systems run. par_map returns buffers in input
+// order, so its work-stealing order cannot affect the order of world edits.
+priv fn evaluate_stage<S: Systems + std.Shareable>(
+    w: World, stage: [SystemId], systems: S
+) -> Vec<Commands> needs { std.tasks.Tasks } {
+    std.tasks.par_map(stage) { id => systems.evaluate(w, id) }
+}
+
+/// Run each stage against one immutable world and flush its buffers serially
+/// before the next stage. The caller supplies the task layer. Results are in
+/// stage order, then registration order within a stage.
+pub fn Schedule.run_deferred<K, S: Systems + std.Shareable>(
+    s: Schedule<K>, mut w: World, systems: S
+) -> Vec<Report> needs { std.tasks.Tasks } {
+    let reports = Vec.with_capacity<Report>(s.len())
+    for stage in s.stages {
+        let buffers = evaluate_stage(w, stage, systems)
+        for buffer in mut buffers { reports.push(w.flush(mut buffer)) }
+    }
+    move reports
+}
