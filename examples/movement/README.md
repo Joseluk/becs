@@ -34,3 +34,35 @@ node tools/run-wasi.mjs
 Both runs should print `1025 768 523755 130805 380211784`. Set `BLOOD_CC` and
 `BLOOD_WASM_LD` to the appropriate executables if your default Clang lacks
 the WebAssembly backend.
+
+## Embedding
+
+The [smoke-test export](embed.blood) takes unsigned 32-bit entity and tick
+counts and returns the signed 64-bit sum of squares. Invalid inputs return
+`-1`. Only this example package declares an FFI export. The ECS package
+requires no FFI or host capabilities.
+
+For a browser-compatible module without WASI, build and run the test under
+Node.js. The test also checks that the module imports no host symbols.
+
+```sh
+blood build movement --release --emit cdylib --target wasm32-unknown-unknown -o target/becs-web.wasm
+node tools/check-web.mjs
+```
+
+In a browser, instantiate the module with `WebAssembly.instantiate` and call
+`instance.exports.becs_motion_squared(1025, 7)` to obtain `380211784n`.
+If `__wasm_call_ctors` is exported, call it once before the first invocation.
+
+For a desktop embedding, generate the C header and a shared library. This
+Windows example uses Python to call the exported function and check the
+runtime trap code. Use the platform library extension on other hosts.
+
+```sh
+blood build movement --release --emit cdylib --emit-header target/becs-embed.h -o target/becs-embed.dll
+python tools/check_embed.py target/becs-embed.dll
+```
+
+On an Apple development host with the iPhoneOS SDK, the corresponding
+static-library build is `blood build movement --release --emit staticlib --target ios-arm64 -o target/libbecs-smoke.a`.
+Verify the export on the device before relying on that target.

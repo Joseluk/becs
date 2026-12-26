@@ -1,0 +1,11 @@
+namespace movement
+
+/// A host-independent smoke test for native embeddings and browser WebAssembly.
+/// Negative values indicate invalid input. All valid sums of squares are nonnegative.
+@export("becs_motion_squared")
+pub fn motion_squared(count: u32, ticks: u32) -> i64 {
+    match try simulate(count.to_u64(), ticks.to_u64(), 256) {
+        .Ok(result) => result.squared,
+        .Err(_) => -1,
+    }
+}

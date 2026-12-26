@@ -4,4 +4,5 @@ Package {
     src: "."
     deps: [Dep { name: "becs" }]
     caps: [.Env, .Stdio]
+    ffi: Ffi { symbols: ["becs_motion_squared"] }
 }
