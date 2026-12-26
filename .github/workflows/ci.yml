@@ -27,6 +27,7 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test --release
+      - run: python3 tools/check_api.py
       - name: Check the release movement example against the scalar model
         run: |
           mkdir -p target
