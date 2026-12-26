@@ -1,0 +1,7 @@
+Package {
+    name: "workloads"
+    entry: "workloads.main"
+    src: "."
+    deps: [Dep { name: "becs" }]
+    caps: [.Env, .Stdio]
+}

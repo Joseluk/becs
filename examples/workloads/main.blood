@@ -1,0 +1,68 @@
+namespace workloads
+
+@derive(Copy, Show)
+priv struct InvalidScene {}
+
+@derive(Copy, Eq, Show)
+priv struct Row {
+    a: u64
+    b: u64
+}
+
+priv struct Sample {
+    setup: u64
+    edits: u64
+    steps: u64
+    trace: Vec<Row>
+    rows: Vec<Row>
+}
+
+priv fn new_sample(ticks: u64) -> Sample {
+    Sample {
+        setup: 0, edits: 0, steps: 0
+        trace: Vec.with_capacity<Row>(ticks), rows: Vec.new<Row>()
+    }
+}
+
+priv fn argument(s: str, limit: u64) -> u64 fails { InvalidScene } {
+    let n = 0u64
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 48 || c > 57 { fail InvalidScene {} }
+        n = n * 10 + (c - 48).to_u64()
+        if n > limit { fail InvalidScene {} }
+    }
+    if n == 0 { fail InvalidScene {} }
+    n
+}
+
+/// Run one scene and write its trace and complete final state outside timing.
+pub fn main() fails { std.sys.IoError, InvalidScene } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 { fail InvalidScene {} }
+        let name = args[0]
+        let n = argument(args[1], 1000000)?
+        let ticks = argument(args[2], 1000)?
+        let sample = new_sample(ticks)
+        if name == "sparse" {
+            sparse(mut sample, n, ticks)?
+        } else if name == "relations" {
+            relations(mut sample, n, ticks)?
+        } else if name == "fragmented" {
+            fragmented(mut sample, n, ticks)?
+        } else {
+            fail InvalidScene {}
+        }
+        let text = "$name $n $ticks ${sample.setup} ${sample.edits} ${sample.steps}\n"
+        for row in sample.trace { text.push("${row.a} ${row.b}\n") }
+        for row in sample.rows {
+            text.push("${row.a} ${row.b}\n")
+            if text.len() >= 16384 {
+                std.sys.Stdio.write_out(text)?
+                text = ""
+            }
+        }
+        if text.len() != 0 { std.sys.Stdio.write_out(text)? }
+    }
+}

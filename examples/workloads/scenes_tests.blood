@@ -1,0 +1,43 @@
+namespace workloads
+
+test "workload arguments reject empty, nondecimal and out-of-range values" {
+    for s in ["", "0", "x", "1.5", "-1", "+1", "1001", "99999999999999999999"] {
+        assert (try argument(s, 1000)).is_err()
+    }
+    assert argument("1000", 1000)? == 1000
+}
+
+test "sparse intersections preserve the overlap and replace both leading edges" {
+    let sample = new_sample(3)
+    sparse(mut sample, 7, 3)?
+    assert sample.trace[0] == Row { a: 2, b: 8 }
+    assert sample.trace[1] == Row { a: 2, b: 15 }
+    assert sample.trace[2] == Row { a: 2, b: 22 }
+    for i in 0..sample.rows.len() {
+        let expected = if i == 3 || i == 4 { Row { a: 11, b: i } } else { Row { a: 0, b: 0 } }
+        assert sample.rows[i] == expected
+    }
+}
+
+test "target replacement detaches sources and keeps the remaining reverse edges" {
+    let sample = new_sample(2)
+    relations(mut sample, 9, 2)?
+    assert sample.trace[0] == Row { a: 8, b: 1238 }
+    assert sample.trace[1] == Row { a: 7, b: 1195 }
+    let keys = [0u64, 9, 0, 22, 29, 36, 43, 50, 3]
+    assert sample.rows.len() == keys.len()
+    for i in 0..keys.len() {
+        assert sample.rows[i] == Row { a: keys[i], b: keys[i] }
+    }
+}
+
+test "fragmented filter updates 32 of 128 signatures and preserves every tag" {
+    let sample = new_sample(3)
+    fragmented(mut sample, 257, 3)?
+    for pass in sample.trace { assert pass.a == 64 }
+    assert sample.rows.len() == 257
+    for i in 0..sample.rows.len() {
+        let extra = if i % 4 == 1 { 6u64 } else { 0u64 }
+        assert sample.rows[i] == Row { a: i + 1 + extra, b: i % 128 }
+    }
+}

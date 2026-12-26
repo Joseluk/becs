@@ -1,0 +1,182 @@
+namespace workloads
+
+priv fn advance(mut words: [u64], delta: u64) -> u64 {
+    let sum = 0u64
+    for word in mut words {
+        word += delta
+        sum += word
+    }
+    sum
+}
+
+priv fn sparse(mut sample: Sample, n: u64, ticks: u64) fails { InvalidScene } {
+    let start = std.perf.now_ns()
+    let w = becs.World.with_limit(n.to_u32())
+    let score = w.register(.Sparse)
+    let stamp = w.register(.Sparse)
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    for i in 0..n {
+        let .Some(e) = w.spawn() else { fail InvalidScene {} }
+        ids.push(e)
+        if i % 16 < 2 && !w.set(e, score, i + 1) { fail InvalidScene {} }
+        if i % 9 < 2 && !w.set(e, stamp, 1) { fail InvalidScene {} }
+    }
+    // update_sparse supplies the score term and starts from its packed members.
+    let marked = w.query(becs.Filter.new().with(stamp))
+    sample.setup = std.perf.now_ns() - start
+    for t in 0..ticks {
+        let begin = std.perf.now_ns()
+        let i = t % 16
+        while i < n {
+            if !w.remove(ids[i], score) { fail InvalidScene {} }
+            i += 16
+        }
+        i = (t + 2) % 16
+        while i < n {
+            if !w.set(ids[i], score, i + t + 2) { fail InvalidScene {} }
+            i += 16
+        }
+        i = t % 9
+        while i < n {
+            if !w.remove(ids[i], stamp) { fail InvalidScene {} }
+            i += 9
+        }
+        i = (t + 2) % 9
+        while i < n {
+            if !w.set(ids[i], stamp, t + 2) { fail InvalidScene {} }
+            i += 9
+        }
+        let edited = std.perf.now_ns()
+        let sum = 0u64
+        let count = w.update_sparse(marked, score, 1024) { _, mut words =>
+            sum += advance(mut words, t + 1)
+        }
+        sample.steps += std.perf.now_ns() - edited
+        sample.edits += edited - begin
+        sample.trace.push(Row { a: count, b: sum })
+    }
+    for e in ids {
+        if !w.alive(e) { fail InvalidScene {} }
+        let x = w.get(e, score)
+        let y = w.get(e, stamp)
+        if x == .Some(0) || y == .Some(0) { fail InvalidScene {} }
+        sample.rows.push(Row { a: x ?? 0, b: y ?? 0 })
+    }
+}
+
+priv fn relations(mut sample: Sample, n: u64, ticks: u64) fails { InvalidScene } {
+    let start = std.perf.now_ns()
+    let w = becs.World.with_limit((n + 64).to_u32())
+    let key = w.register(.Table)
+    let follows = w.relation(.Exclusive)
+    let .Some(layout) = w.layout([key]) else { fail InvalidScene {} }
+    let targets = Vec.with_capacity<becs.Entity>(64)
+    for j in 0u64..64 {
+        let .Some(target) = w.spawn_in(layout, [j + 1]) else { fail InvalidScene {} }
+        targets.push(target)
+    }
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    for i in 0..n {
+        let .Some(e) = w.spawn_in(layout, [i + 1]) else { fail InvalidScene {} }
+        ids.push(e)
+        if !w.link(e, follows, targets[(i / 8 + 7 * (i % 8)) % 64]) { fail InvalidScene {} }
+    }
+    sample.setup = std.perf.now_ns() - start
+    for t in 0..ticks {
+        let begin = std.perf.now_ns()
+        let i = t % 8
+        while i < n {
+            if !w.link(ids[i], follows, targets[(i / 8 + 7 * t + 1) % 64]) { fail InvalidScene {} }
+            i += 8
+        }
+        let victim = (13 * t + 1) % 64
+        let old = targets[victim]
+        if !w.despawn(old) { fail InvalidScene {} }
+        let .Some(fresh) = w.spawn_in(layout, [victim + 1]) else { fail InvalidScene {} }
+        targets[victim] = fresh
+        let edited = std.perf.now_ns()
+
+        let count = 0u64
+        let sum = 0u64
+        for k in 0..n {
+            if w.target(ids[k], follows) is .Some(target) {
+                count += 1
+                sum += (k + 1) * (w.get(target, key) ?? 0)
+            }
+        }
+        let reverse = 0u64
+        let weight = 0u64
+        for j in 0..targets.len() {
+            reverse += w.each_source(follows, targets[j]) { source =>
+                weight += (j + 1) * (w.get(source, key) ?? 0)
+            }
+        }
+        sample.steps += std.perf.now_ns() - edited
+        sample.edits += edited - begin
+        if w.alive(old) || count != reverse || sum != weight || w.pair_count() != count {
+            fail InvalidScene {}
+        }
+        sample.trace.push(Row { a: count, b: sum })
+    }
+
+    // Reconstruct the reverse mapping independently and reject duplicate sources.
+    let incoming = Vec.filled(n, 0u64)
+    let valid = true
+    for j in 0..targets.len() {
+        if w.get(targets[j], key) != .Some(j + 1) { fail InvalidScene {} }
+        let _ = w.each_source(follows, targets[j]) { source =>
+            let k = w.get(source, key) ?? 0
+            if k == 0 || k > n || ids[k - 1] != source || incoming[k - 1] != 0 {
+                valid = false
+            } else {
+                incoming[k - 1] = j + 1
+            }
+        }
+    }
+    if !valid || w.len() != n + 64 { fail InvalidScene {} }
+    for i in 0..n {
+        if w.get(ids[i], key) != .Some(i + 1) { fail InvalidScene {} }
+        let number = 0u64
+        if w.target(ids[i], follows) is .Some(target) {
+            number = w.get(target, key) ?? 0
+            if number == 0 || number > 64 || targets[number - 1] != target { fail InvalidScene {} }
+        }
+        sample.rows.push(Row { a: number, b: incoming[i] })
+    }
+}
+
+priv fn fragmented(mut sample: Sample, n: u64, ticks: u64) fails { InvalidScene } {
+    let start = std.perf.now_ns()
+    let w = becs.World.with_limit(n.to_u32())
+    let score = w.register(.Table)
+    let .Some(layout) = w.layout([score]) else { fail InvalidScene {} }
+    let bits = Vec.with_capacity<becs.Component>(7)
+    for _ in 0..7 { bits.push(w.register_words(.Table, 0)) }
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    for i in 0..n {
+        let .Some(e) = w.spawn_in(layout, [i + 1]) else { fail InvalidScene {} }
+        ids.push(e)
+        for b in 0..bits.len() {
+            if (i & (1u64 << b)) != 0 && !w.add(e, bits[b]) { fail InvalidScene {} }
+        }
+    }
+    let query = w.query(becs.Filter.new().with(score).with(bits[0]).without(bits[1]))
+    sample.setup = std.perf.now_ns() - start
+    for t in 0..ticks {
+        let begin = std.perf.now_ns()
+        let sum = 0u64
+        let count = w.update(query, score, 1024) { _, mut words =>
+            sum += advance(mut words, t + 1)
+        }
+        sample.steps += std.perf.now_ns() - begin
+        sample.trace.push(Row { a: count, b: sum })
+    }
+    for e in ids {
+        let mask = 0u64
+        for b in 0..bits.len() {
+            if w.has(e, bits[b]) { mask = mask | (1u64 << b) }
+        }
+        let .Some(value) = w.get(e, score) else { fail InvalidScene {} }
+        sample.rows.push(Row { a: value, b: mask })
+    }
+}
