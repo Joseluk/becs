@@ -1,0 +1,41 @@
+# Identity and lifecycle
+
+A handle is local to one `becs.World`. Keep the owning world alongside any external
+index. Two worlds can issue identical handles. Give saved or remote objects a separate
+application identity if they must outlive a world.
+
+| Call | Contract |
+|---|---|
+| `becs.World.new() -> becs.World` | Empty. No host capabilities. |
+| `becs.World.with_limit(limit: u32) -> becs.World` | At most this many slots, allocated on demand. Zero is valid. |
+| `world.spawn() -> Option<becs.Entity>` | A live identity, or `.None` if no slot is available. |
+| `world.alive(e) -> bool` | True only for a live slot with the same generation. |
+| `world.despawn(e) -> bool` | Invalidates a live identity immediately. A repeated or stale request returns false and does nothing. |
+| `world.len() -> u64`, `world.is_empty() -> bool` | Count live entities only. |
+| `e.index() -> u32`, `e.generation() -> u32` | Both start at 1. Keep both. |
+| `becs.Entity.from_parts(index: u32, generation: u32) -> Option<becs.Entity>` | Rejects either zero. Check the result with `world.alive` on every use. |
+
+`Entity` supports copy, equality and hashing. Its memory layout is private. Passing
+a pair of integers to `from_parts` never creates a slot, reserves memory or revives an entity.
+A plausible pair can be forged. Liveness does not confer authority.
+
+The free list reuses the most recently released slot first. Each reuse advances its
+generation by one. Releasing generation `u32.MAX` retires the slot permanently, even
+in a bounded world. This trades an exhausted slot for the guarantee that an old handle
+cannot become valid again during that world’s lifetime. Allocation limits do not catch
+host out-of-memory conditions.
+
+## Consumer example
+
+The [consumer test](../examples/lifecycle/lifecycle_tests.blood) exercises this API
+across a package boundary. Use `Dep { name: "becs", source: .Path { path: "../../pkg/becs" } }`
+in a local package, adjusting the relative path. The path ends at the library manifest.
+Keep a full `Entity` as a key. For a lookup by external parts, validate the pair first.
+
+```blood
+pub fn resolve(world: becs.World, index: u32, generation: u32) -> Option<becs.Entity> {
+    let .Some(e) = becs.Entity.from_parts(index, generation) else { return .None }
+    if !world.alive(e) { return .None }
+    .Some(e)
+}
+```

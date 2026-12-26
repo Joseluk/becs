@@ -1,0 +1,83 @@
+namespace becs
+
+/// A world-local identity. Store both parts across frames and check liveness on use.
+@derive(Copy, Eq, Hash, Show)
+pub struct Entity {
+    priv slot: u32
+    priv version: u32
+}
+
+/// Checks the representation only. The owning world decides whether this entity is alive.
+pub fn Entity.from_parts(index: u32, generation: u32) -> Option<Entity> {
+    if index == 0 || generation == 0 { return .None }
+    .Some(Entity { slot: index, version: generation })
+}
+
+pub fn Entity.index(e: Entity) -> u32 { e.slot }
+pub fn Entity.generation(e: Entity) -> u32 { e.version }
+
+// Like Flecs, keep the generation on the slot. Free slots form a stack through
+// their row field. The sentinel lives in the table number, never in the generation.
+priv const VACANT: u32 = std.u32.MAX
+
+@derive(Copy)
+priv struct Slot {
+    generation: u32
+    table: u32
+    row: u32
+}
+
+/// A single owner of entity identities. Independent worlds can issue equal handles.
+pub struct World {
+    priv slots: Vec<Slot>
+    priv free: u32
+    priv limit: u32
+    priv count: u64
+}
+
+pub fn World.new() -> World { World.with_limit(std.u32.MAX) }
+
+/// Bound the number of slots, including retired ones. Allocate only on demand.
+pub fn World.with_limit(limit: u32) -> World {
+    World { slots: [], free: 0, limit, count: 0 }
+}
+
+pub fn World.len(w: World) -> u64 { w.count }
+pub fn World.is_empty(w: World) -> bool { w.count == 0 }
+
+pub fn World.alive(w: World, e: Entity) -> bool {
+    if e.slot == 0 || e.slot.to_u64() > w.slots.len() { return false }
+    let slot = w.slots[e.slot.to_u64() - 1]
+    slot.table != VACANT && slot.generation == e.version
+}
+
+/// Allocate a fresh identity, or return None if the slot limit is reached.
+pub fn World.spawn(mut w: World) -> Option<Entity> {
+    let index = w.free
+    if index == 0 {
+        if w.slots.len() >= w.limit.to_u64() { return .None }
+        w.slots.push(Slot { generation: 1, table: 0, row: 0 })
+        index = w.slots.len().to_u32()
+    } else {
+        let i = index.to_u64() - 1
+        w.free = w.slots[i].row
+        w.slots[i].table = 0
+        w.slots[i].row = 0
+    }
+    w.count += 1
+    .Some(Entity { slot: index, version: w.slots[index.to_u64() - 1].generation })
+}
+
+/// Reject stale handles before doing any work. A generation must never wrap.
+pub fn World.despawn(mut w: World, e: Entity) -> bool {
+    if !w.alive(e) { return false }
+    let i = e.slot.to_u64() - 1
+    w.slots[i].table = VACANT
+    if e.version != std.u32.MAX {
+        w.slots[i].generation = e.version + 1
+        w.slots[i].row = w.free
+        w.free = e.slot
+    }
+    w.count -= 1
+    true
+}

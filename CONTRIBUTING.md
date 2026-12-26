@@ -1,7 +1,7 @@
 # Contributing to becs
 
-becs is in planning, so what helps most now is an issue: what your game needs, what the plan in the
-[README](README.md#status) leaves out, or what will not work. For a large change, please open one first.
+For a large change, please open an issue first. Describe the behavior you need, the proposed API
+and how to test it. See the [roadmap](README.md#status).
 
 ## Build and test
 

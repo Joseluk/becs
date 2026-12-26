@@ -1,4 +1,4 @@
-/// `becs`: an entity component system for games. It has just been started.
+/// A headless entity component system.
 Package {
     name: "becs"
     version: "0.0.0"

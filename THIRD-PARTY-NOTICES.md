@@ -1,7 +1,7 @@
 # Third-party notices
 
-becs follows the project below, and will have code and tests that come from it. Its license is here from the start, so that
-nothing is ported without it.
+becs uses Flecs as a behavioral reference. The Blood implementation and its tests are written
+independently. Keep the upstream license here and identify any future ports at their source.
 
 ## Flecs
 

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Joseluk/becs/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Joseluk/becs/ci.yml?branch=main&style=flat-square&label=ci"></a>
-  <a href="#status"><img alt="Status: planning" src="https://img.shields.io/badge/status-planning-636b74?style=flat-square"></a>
+  <a href="#status"><img alt="Status: in development" src="https://img.shields.io/badge/status-in_development-636b74?style=flat-square"></a>
   <a href="https://github.com/anomalyco/blood"><img alt="Blood 0.0.23 or later" src="https://img.shields.io/badge/blood-0.0.23%2B-dc1f3a?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square"></a>
 </p>
@@ -18,7 +18,7 @@
 A game world is thousands of things that have some parts in common: a place, a speed, a health bar. An entity
 component system keeps each kind of part together in memory, and runs the rules of the game over whole lists of them.
 
-becs will be one for [Blood](https://github.com/anomalyco/blood). It follows [Flecs](https://github.com/SanderMertens/flecs),
+becs is a native implementation in [Blood](https://github.com/anomalyco/blood). It follows [Flecs](https://github.com/SanderMertens/flecs),
 and takes ideas from two others:
 
 | From | What |
@@ -29,12 +29,14 @@ and takes ideas from two others:
 
 ## Status
 
-Only the workspace, the checks and the pictures are here. **There is nothing to use yet.**
+The [identity and lifecycle contract](docs/identity.md) is available to consumers.
+The [example](examples/lifecycle) uses only public operations.
+
 It follows [Flecs](https://github.com/SanderMertens/flecs) at v4.2.0, [`6566d4b`](https://github.com/SanderMertens/flecs/commit/6566d4b7bdc597d0b74d5e0a4104d4ae6ac49402).
 
 The plan, in this order:
 
-- [ ] **Entities:** ids with a generation, so that an old id is an error and not another entity.
+- [x] **Entities:** [generational ids, recycling and stale reference rejection](docs/identity.md).
 - [ ] **Storage:** tables for each archetype, and sparse sets for what changes often.
 - [ ] **Queries:** cached, in batches that suit SIMD, with filters for what was added or changed.
 - [ ] **Systems:** a schedule made from what each one reads and writes, on one thread or on several.
@@ -44,8 +46,8 @@ The plan, in this order:
 
 ## How we will know that it is right
 
-The tests of Flecs say what each operation means, and becs will have to pass the same cases. Its times will be published
-beside those of Flecs, EnTT and Bevy, on the same scenes, with how to repeat them.
+Check shared behavior against Flecs, document deliberate differences, and compare the same scenes
+with Flecs, EnTT and Bevy. Verify the results before comparing timings.
 
 ## The family
 
@@ -55,7 +57,7 @@ Libraries for games in Blood. bworld is built on becs, and each of the others is
 |---|---|---|
 | [bgpu](https://github.com/Joseluk/bgpu) | graphics | works |
 | [bbox3d](https://github.com/Joseluk/bbox3d) | physics | works |
-| **becs** | entities and systems | in planning |
+| **becs** | entities and systems | in development |
 | [bnav](https://github.com/Joseluk/bnav) | navigation | in planning |
 | [bozz](https://github.com/Joseluk/bozz) | animation | in planning |
 | [bmeshopt](https://github.com/Joseluk/bmeshopt) | meshes | in planning |

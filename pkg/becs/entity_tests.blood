@@ -1,0 +1,94 @@
+namespace becs
+
+priv fn spawn_one(mut w: World) -> Entity {
+    let .Some(e) = w.spawn() else {
+        assert false
+        return Entity { slot: 0, version: 0 }
+    }
+    e
+}
+
+test "zero parts and unallocated slots never resolve" {
+    let w = World.new()
+    assert w.is_empty()
+    assert Entity.from_parts(0, 0).is_none()
+    assert Entity.from_parts(0, 1).is_none()
+    assert Entity.from_parts(1, 0).is_none()
+    let .Some(far) = Entity.from_parts(std.u32.MAX, std.u32.MAX) else {
+        assert false
+        return
+    }
+    assert !w.alive(far)
+    assert !w.despawn(far)
+    assert w.is_empty()
+    let e = spawn_one(mut w)
+    assert e.index() == 1
+    assert e.generation() == 1
+    assert Entity.from_parts(e.index(), e.generation()) == .Some(e)
+    assert !w.alive(far)
+    assert w.len() == 1
+}
+
+test "release is idempotent and reuse is last in first out" {
+    let w = World.with_limit(3)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    assert w.spawn().is_none()
+    assert w.despawn(a)
+    assert !w.despawn(a)
+    assert w.despawn(c)
+    assert !w.alive(c)
+    assert w.len() == 1
+    let d = spawn_one(mut w)
+    let e = spawn_one(mut w)
+    assert d.index() == c.index() && d.generation() == c.generation() + 1
+    assert e.index() == a.index() && e.generation() == a.generation() + 1
+    assert !w.despawn(c) && !w.despawn(a)
+    assert w.alive(b) && w.alive(d) && w.alive(e)
+    assert w.spawn().is_none()
+    let seen = Set.new<Entity>()
+    assert seen.insert(a)
+    assert seen.insert(e)
+    assert !seen.insert(e)
+    assert !seen.contains(b)
+}
+
+test "the final generation retires the slot without wrapping" {
+    let w = World.with_limit(2)
+    let original = spawn_one(mut w)
+    // Reach the boundary without a four billion iteration test.
+    w.slots[0].generation = std.u32.MAX - 1
+    let prior = Entity { slot: original.index(), version: std.u32.MAX - 1 }
+    assert w.despawn(prior)
+    let last = spawn_one(mut w)
+    assert last.index() == original.index()
+    assert last.generation() == std.u32.MAX
+    assert !w.alive(prior) && !w.alive(original)
+    assert w.despawn(last)
+    assert !w.alive(last)
+    let other = spawn_one(mut w)
+    assert other.index() != last.index()
+    assert w.spawn().is_none()
+    assert w.despawn(other)
+    assert w.is_empty()
+    let none = World.with_limit(0)
+    assert none.spawn().is_none()
+}
+
+test "a long single-slot churn never revives a retained id" {
+    let w = World.with_limit(1)
+    let original = spawn_one(mut w)
+    let e = original
+    for i in 1u32..=100000 {
+        assert e.index() == original.index()
+        assert e.generation() == i
+        assert w.despawn(e)
+        assert !w.alive(e)
+        e = spawn_one(mut w)
+        assert !w.alive(original)
+        assert !w.despawn(original)
+        assert w.alive(e)
+    }
+    assert w.len() == 1
+}

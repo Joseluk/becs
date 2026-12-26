@@ -1,0 +1,8 @@
+namespace lifecycle
+
+/// Resolve an external reference without retaining a row or a pointer into the world.
+pub fn resolve(world: becs.World, index: u32, generation: u32) -> Option<becs.Entity> {
+    let .Some(e) = becs.Entity.from_parts(index, generation) else { return .None }
+    if !world.alive(e) { return .None }
+    .Some(e)
+}

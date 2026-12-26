@@ -1,0 +1,6 @@
+Package {
+    name: "lifecycle"
+    src: "."
+    deps: [Dep { name: "becs" }]
+    caps: []
+}

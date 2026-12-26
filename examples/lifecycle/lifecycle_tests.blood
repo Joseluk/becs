@@ -1,0 +1,19 @@
+namespace lifecycle
+
+test "a consumer can reject an expired reference after reuse" {
+    let world = becs.World.new()
+    let .Some(first) = world.spawn() else { assert false; return }
+    let index = first.index()
+    let generation = first.generation()
+    assert resolve(world, index, generation) == .Some(first)
+    assert world.despawn(first)
+    let .Some(next) = world.spawn() else { assert false; return }
+    assert index == next.index()
+    assert generation != next.generation()
+    assert resolve(world, index, generation).is_none()
+    assert resolve(world, 0, generation).is_none()
+    assert resolve(world, index, next.generation()) == .Some(next)
+    assert !world.despawn(first)
+    assert world.len() == 1
+    assert world.alive(next)
+}
