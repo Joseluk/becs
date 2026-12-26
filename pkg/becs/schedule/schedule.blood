@@ -1,0 +1,106 @@
+namespace becs
+
+/// A stable zero-based registration in one schedule.
+@derive(Copy, Eq, Hash, Show)
+pub struct SystemId {
+    priv ordinal: u64
+}
+
+pub fn SystemId.index(id: SystemId) -> u64 { id.ordinal }
+
+// Each bound is one past the highest blocking stage, or zero on first use.
+@derive(Copy)
+priv struct AccessHistory<K> {
+    key: K
+    next_read: u64
+    next_write: u64
+}
+
+/// An append-only plan. Bevy-style access declarations let us plan without
+/// a world or a Flecs pipeline query. Registration order resolves conflicts.
+pub struct Schedule<K> {
+    priv stages: Vec<Vec<SystemId>>
+    priv stage_by_id: Vec<u64>
+    priv history: Vec<AccessHistory<K>>
+    priv pending: Vec<u64>
+}
+
+pub fn Schedule.new<K: Eq + Copy>() -> Schedule<K> {
+    Schedule<K> { stages: [], stage_by_id: [], history: [], pending: [] }
+}
+
+pub fn Schedule.len<K>(s: Schedule<K>) -> u64 { s.stage_by_id.len() }
+pub fn Schedule.is_empty<K>(s: Schedule<K>) -> bool { s.stage_by_id.is_empty() }
+pub fn Schedule.stage_count<K>(s: Schedule<K>) -> u64 { s.stages.len() }
+
+/// Borrow the IDs in registration order. Stages start at zero.
+pub fn Schedule.stage<K>(s: Schedule<K>, index: u64) -> Option<[SystemId]> {
+    if index >= s.stages.len() { return .None }
+    .Some(s.stages[index].view_of())
+}
+
+priv fn Schedule.key_index<K: Eq + Copy>(mut s: Schedule<K>, key: K) -> u64 {
+    for i in 0..s.history.len() {
+        if s.history[i].key == key { return i }
+    }
+    let i = s.history.len()
+    s.history.push(AccessHistory<K> { key, next_read: 0, next_write: 0 })
+    i
+}
+
+/// Append a system at its earliest safe stage. Repeated keys are harmless.
+pub fn Schedule.add<K: Eq + Copy>(mut s: Schedule<K>, reads: [K], writes: [K]) -> SystemId {
+    s.place(reads, writes, 0)
+}
+
+/// Also wait for earlier registrations in this schedule. An unknown index
+/// rejects the entire registration. Equal indices from other plans alias.
+pub fn Schedule.add_after<K: Eq + Copy>(
+    mut s: Schedule<K>, reads: [K], writes: [K], predecessors: [SystemId]
+) -> Option<SystemId> {
+    let earliest: u64 = 0
+    for id in predecessors {
+        if id.index() >= s.len() { return .None }
+        earliest = std.num.max(earliest, s.stage_by_id[id.index()] + 1)
+    }
+    .Some(s.place(reads, writes, earliest))
+}
+
+priv fn Schedule.place<K: Eq + Copy>(
+    mut s: Schedule<K>, reads: [K], writes: [K], earliest: u64
+) -> SystemId {
+    // Collect all constraints before publishing any access. A system that
+    // reads and writes the same key must never wait for itself.
+    let stage = earliest
+    s.pending.clear()
+    for key in reads {
+        let i = s.key_index(key)
+        stage = std.num.max(stage, s.history[i].next_read)
+        s.pending.push(i)
+    }
+    for key in writes {
+        let i = s.key_index(key)
+        stage = std.num.max(stage, s.history[i].next_write)
+        s.pending.push(i)
+    }
+
+    for j in 0..s.pending.len() {
+        let i = s.pending[j]
+        // A later reader can land earlier than a previous reader.
+        s.history[i].next_write = std.num.max(s.history[i].next_write, stage + 1)
+        if j >= reads.len() { s.history[i].next_read = stage + 1 }
+    }
+
+    let id = SystemId { ordinal: s.len() }
+    if stage == s.stages.len() { s.stages.push([]) }
+    s.stages[stage].push(id)
+    s.stage_by_id.push(stage)
+    id
+}
+
+/// Invoke the callback serially, in stage order then registration order.
+pub fn Schedule.run<K>(s: Schedule<K>, invoke: SystemId -> () fails E) fails E {
+    for stage in s.stages {
+        for id in stage { invoke(id)? }
+    }
+}

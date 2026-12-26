@@ -1,0 +1,188 @@
+namespace becs
+
+priv fn expect_stage<K>(plan: Schedule<K>, index: u64, expected: [SystemId]) {
+    let .Some(ids) = plan.stage(index) else {
+        assert false
+        return
+    }
+    assert ids.len() == expected.len()
+    for i in 0..ids.len() { assert ids[i] == expected[i] }
+}
+
+test "empty schedules and systems with no accesses" {
+    let plan = Schedule.new<u32>()
+    assert plan.is_empty() && plan.len() == 0 && plan.stage_count() == 0
+    assert plan.stage(0).is_none()
+    plan.run { _ => assert false }
+    let a = plan.add([], [])
+    let b = plan.add([], [])
+    assert !plan.is_empty() && plan.len() == 2 && plan.stage_count() == 1
+    assert a.index() == 0 && b.index() == 1
+    expect_stage(plan, 0, [a, b])
+    assert plan.stage(1).is_none() && plan.stage(std.u64.MAX).is_none()
+}
+
+test "a later independent system can join the first stage" {
+    let plan = Schedule.new<u32>()
+    let a = plan.add([], [1])
+    let b = plan.add([1], [])
+    let c = plan.add([], [2])
+    assert plan.stage_count() == 2
+    expect_stage(plan, 0, [a, c])
+    expect_stage(plan, 1, [b])
+    for _ in 0..2 {
+        let order: Vec<SystemId> = []
+        plan.run { id => order.push(id) }
+        assert order.len() == 3 && order[0] == a && order[1] == c && order[2] == b
+    }
+}
+
+@derive(Copy, Eq)
+priv enum ScheduleKey { Position, Velocity, Image }
+
+test "nonadjacent conflicts propagate across keys without requiring a hash" {
+    let plan = Schedule.new<ScheduleKey>()
+    let a = plan.add([], [.Velocity])
+    let b = plan.add([.Image], [])
+    let c = plan.add([.Velocity], [.Position])
+    let d = plan.add([.Velocity], [])
+    let e = plan.add([.Position], [.Image])
+    let f = plan.add([], [.Velocity])
+    let g = plan.add([.Image], [])
+    assert plan.stage_count() == 4
+    expect_stage(plan, 0, [a, b])
+    expect_stage(plan, 1, [c, d])
+    expect_stage(plan, 2, [e, f])
+    expect_stage(plan, 3, [g])
+}
+
+test "writes take precedence over duplicate reads of the same key" {
+    let plan = Schedule.new<u32>()
+    let a = plan.add([0, 0], [])
+    let b = plan.add([0], [])
+    let c = plan.add([0, 0], [0, 0])
+    let d = plan.add([0], [])
+    let e = plan.add([], [0])
+    let f = plan.add([], [0, 0])
+    assert plan.stage_count() == 5
+    expect_stage(plan, 0, [a, b])
+    expect_stage(plan, 1, [c])
+    expect_stage(plan, 2, [d])
+    expect_stage(plan, 3, [e])
+    expect_stage(plan, 4, [f])
+}
+
+test "a writer waits for the highest reader stage even if the last reader ran earlier" {
+    let plan = Schedule.new<u32>()
+    let a = plan.add([], [1])
+    let b = plan.add([1, 2], [])
+    let c = plan.add([2], [])
+    let d = plan.add([], [2])
+    expect_stage(plan, 0, [a, c])
+    expect_stage(plan, 1, [b])
+    expect_stage(plan, 2, [d])
+}
+
+test "predecessors and key conflicts both constrain placement" {
+    let plan = Schedule.new<u32>()
+    let a = plan.add([], [1])
+    let b = plan.add([1], [2])
+    let .Some(c) = plan.add_after([], [3], [b, a, b]) else {
+        assert false
+        return
+    }
+    let .Some(d) = plan.add_after([3], [], [a]) else {
+        assert false
+        return
+    }
+    let .Some(e) = plan.add_after([], [], []) else {
+        assert false
+        return
+    }
+    expect_stage(plan, 0, [a, e])
+    expect_stage(plan, 1, [b])
+    expect_stage(plan, 2, [c])
+    expect_stage(plan, 3, [d])
+
+    let other = Schedule.new<u32>()
+    let first = other.add([], [1])
+    assert other.add_after([], [2], [first, b]).is_none()
+    assert other.len() == 1 && other.stage_count() == 1
+    let second = other.add([2], [])
+    assert second.index() == 1
+    expect_stage(other, 0, [first, second])
+}
+
+@derive(Copy)
+priv struct StopSchedule {}
+
+test "serial execution stops on callback failure" {
+    let plan = Schedule.new<u32>()
+    let a = plan.add([], [1])
+    let b = plan.add([1], [])
+    let seen: Vec<SystemId> = []
+    let result = try plan.run { id =>
+        seen.push(id)
+        if id == a { fail StopSchedule {} }
+    }
+    assert result.is_err()
+    assert seen.len() == 1 && seen[0] != b
+}
+
+// Independent oracle: check each new system against every earlier system.
+@derive(Copy)
+priv struct ScheduleAccess {
+    reads: u64
+    writes: u64
+    stage: u64
+}
+
+priv fn schedule_keys(mask: u64) -> Vec<u64> {
+    let keys: Vec<u64> = []
+    for i in 0u64..8 {
+        if (mask & (1u64 << i)) != 0 { keys.push(i) }
+    }
+    keys
+}
+
+priv fn schedule_mask(mut seed: u64) -> u64 {
+    seed = seed * 48271 % 2147483647
+    // Sparse access sets leave room for several unrelated chains.
+    (seed & (seed >> 8) & (seed >> 16)) & 255
+}
+
+test "random schedules match earliest stages from pairwise conflicts" {
+    let seed: u64 = 12345
+    for _ in 0..16 {
+        let plan = Schedule.new<u64>()
+        let prior: Vec<ScheduleAccess> = []
+        for i in 0u64..96 {
+            let reads = schedule_mask(mut seed)
+            let writes = schedule_mask(mut seed)
+            let stage: u64 = 0
+            for p in prior {
+                if (p.writes & reads) != 0 || ((p.reads | p.writes) & writes) != 0 {
+                    stage = std.num.max(stage, p.stage + 1)
+                }
+            }
+            prior.push(ScheduleAccess { reads, writes, stage })
+            let id = plan.add(schedule_keys(reads), schedule_keys(writes))
+            assert id.index() == i
+        }
+        let seen: u64 = 0
+        for stage in 0..plan.stage_count() {
+            let .Some(ids) = plan.stage(stage) else {
+                assert false
+                return
+            }
+            assert ids.len() > 0
+            for i in 0..ids.len() {
+                let index = ids[i].index()
+                assert prior[index].stage == stage
+                if i > 0 { assert ids[i - 1].index() < index }
+                seen += 1
+            }
+        }
+        assert seen == prior.len()
+    }
+}

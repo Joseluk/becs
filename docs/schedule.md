@@ -1,0 +1,84 @@
+# Scheduling systems
+
+`becs.Schedule<K>` groups systems into ordered stages. Give each resource a
+key of type `K: Eq + Copy`. Two systems conflict if they share a key and at
+least one writes it. Conflicting systems run in registration order. Readers
+can share a stage, and an independent system can join an earlier stage.
+
+## Plan once and run each frame
+
+The caller owns the system code and the data. Here an update writes position,
+a draw reads it, and an independent audio update writes another resource.
+
+```blood
+let plan = becs.Schedule.new<u32>()
+let position: u32 = 1
+let audio: u32 = 2
+let update = plan.add([], [position])
+let draw = plan.add([position], [])
+let mix = plan.add([], [audio])
+
+let order: Vec<becs.SystemId> = []
+plan.run { id => order.push(id) }
+assert order[0] == update && order[1] == mix && order[2] == draw
+```
+
+`run` calls the callback **serially** in increasing stage order, then in
+registration order within each stage. Use the ID to dispatch to a function
+or use `id.index()` to look it up in your own table. A failing callback stops
+the run and propagates its failure. Earlier effects remain. Running the plan
+again starts at the beginning.
+
+| Call | Contract |
+|---|---|
+| `plan.add(reads, writes) -> SystemId` | Borrow two key slices and append one system. Empty lists and duplicates are valid. A write covers a read of the same key. |
+| `plan.add_after(reads, writes, predecessors) -> Option<SystemId>` | Also wait for all listed IDs. An out-of-range index returns `.None` without changing the plan. |
+| `plan.len() -> u64`, `plan.is_empty() -> bool` | Count registered systems. Each registration gets a new ID, even with identical accesses. |
+| `id.index() -> u64` | Stable, zero-based position in registration order. |
+| `plan.stage_count() -> u64` | Count nonempty stages. An empty plan has zero. |
+| `plan.stage(i) -> Option<[SystemId]>` | Borrow a read-only slice of IDs. Indices start at zero. Out of range gives `.None`. |
+
+Use `add_after` for sequencing that access alone cannot express. For example,
+`plan.add_after([], [], [draw, mix])` places a frame marker after both
+systems. Dependencies can only point to earlier registrations, so cycles
+cannot arise. Keep IDs with their own plan. Equal indices from different
+plans compare equal, and the scheduler cannot detect that mix-up.
+Appending leaves prior assignments intact. Rebuild to change declarations
+or remove a system.
+
+## How stages are chosen
+
+Each system takes the earliest stage after all its conflicts and explicit
+predecessors. For each key, a reader waits for the highest stage containing
+a writer. A writer waits for the highest stage containing **any** access.
+The highest reader stage can belong to an earlier registration if that
+reader also had to wait for another key. The planner checks every constraint
+before recording the new accesses, so duplicate keys cannot create a
+dependency on the system itself.
+
+Planning looks up each declared key in a table of distinct keys by equality.
+With a fixed set of resource types this takes linear time in registrations,
+access entries and explicit dependencies. With a fresh key per system the
+lookup cost can become quadratic. Use keys for shared resources or component
+types, and reuse the plan. Space grows with systems, distinct keys and the
+largest single access list. Running visits each ID once without looking up keys.
+
+## External execution
+
+Iterate `0..plan.stage_count()` and read each `plan.stage(i)`. Finish all
+work in one stage and make its writes visible before starting the next.
+The plan starts no threads and cannot verify declarations or make a world
+safe to share. Account for aliases, structural changes, deferred effects
+and shared state outside the world. In particular, different component keys
+do not grant independent mutable access to the same world. Keep execution
+serial unless the executor can enforce safe access and synchronization.
+Concurrent completion order and side effects can vary even for a fixed plan.
+
+## References
+
+[Flecs pipelines](https://www.flecs.dev/flecs/Systems.html#pipelines) select
+systems through a query. Here a caller can plan work before a world exists.
+The design follows Bevy's idea of [access compatibility](https://docs.rs/bevy_ecs/latest/bevy_ecs/query/struct.Access.html#method.is_compatible).
+Bevy provides [ordering constraints and ambiguity controls](https://docs.rs/bevy_ecs/latest/bevy_ecs/schedule/trait.IntoScheduleConfigs.html)
+for systems whose relative order matters. In becs, registration already
+orders every conflicting pair, and callers declare the keys directly.
