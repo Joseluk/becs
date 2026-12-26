@@ -134,7 +134,10 @@ pub fn World.remove(mut w: World, e: Entity, c: Component) -> bool {
 }
 
 pub fn World.has(w: World, e: Entity, c: Component) -> bool {
-    w.change_of(e, c).is_some()
+    if !w.alive(e) { return false }
+    if c.pool != 0 { return known(w, c) && sparse_row(w.pools[c.pool - 1], e).is_some() }
+    let slot = w.slots[e.slot.to_u64() - 1]
+    column_index(w.tables[slot.table], c).is_some()
 }
 
 pub fn World.change_of(w: World, e: Entity, c: Component) -> Option<Change> {
@@ -150,10 +153,19 @@ pub fn World.change_of(w: World, e: Entity, c: Component) -> Option<Change> {
     .Some(table_change(t, i, slot.row.to_u64()))
 }
 
+@inline
 pub fn World.get(w: World, e: Entity, c: Component) -> Option<u64> {
-    if c.words != 1 { return .None }
-    let .Some(words) = w.get_words(e, c) else { return .None }
-    .Some(words[0])
+    if c.words != 1 || !w.alive(e) { return .None }
+    if c.pool != 0 {
+        if !known(w, c) { return .None }
+        let pool = w.pools[c.pool - 1]
+        let .Some(row) = sparse_row(pool, e) else { return .None }
+        return .Some(pool.column.data[row])
+    }
+    let slot = w.slots[e.slot.to_u64() - 1]
+    let t = w.tables[slot.table]
+    let .Some(i) = column_index(t, c) else { return .None }
+    .Some(t.columns[i].data[slot.row.to_u64()])
 }
 
 /// Borrow a complete fixed-width record. The borrow cannot outlive a structural edit.

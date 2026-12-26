@@ -66,6 +66,7 @@ pub fn World.is_empty(w: World) -> bool { w.count == 0 }
 /// Number of identities available under this world's slot limit, excluding retired slots.
 pub fn World.remaining(w: World) -> u64 { w.limit.to_u64() - w.count - w.retired }
 
+@inline
 pub fn World.alive(w: World, e: Entity) -> bool {
     if e.slot == 0 || e.slot.to_u64() > w.slots.len() { return false }
     let slot = w.slots[e.slot.to_u64() - 1]

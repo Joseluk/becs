@@ -45,7 +45,11 @@ priv fn lower_bound(signature: Vec<Component>, id: u64) -> u64 {
     lo
 }
 
+@inline
 priv fn column_index(table: Table, c: Component) -> Option<u64> {
+    if table.signature.is_empty() { return .None }
+    if table.signature[0] == c { return .Some(0) }
+    if table.signature.len() == 1 { return .None }
     let i = lower_bound(table.signature, c.id)
     if i < table.signature.len() && table.signature[i] == c { return .Some(i) }
     .None
