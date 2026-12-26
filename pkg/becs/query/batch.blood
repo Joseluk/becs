@@ -6,7 +6,8 @@ pub struct Batch {
     priv table: view Table
     priv pools: view Vec<Sparse>
     priv span: Span
-    priv output: Option<Component>
+    priv output: u64 = std.u64.MAX
+    priv second: u64 = std.u64.MAX
 }
 
 pub fn Batch.len(b: Batch) -> u64 { b.span.end - b.span.start }
@@ -17,7 +18,7 @@ pub fn Batch.entities(b: Batch) -> [Entity] {
 
 /// A flat table column. Returns None for sparse, missing or exclusively borrowed keys.
 pub fn Batch.column(b: Batch, c: Component) -> Option<[u64]> {
-    if c.pool != 0 || b.output == .Some(c) { return .None }
+    if c.pool != 0 || b.output == c.id || b.second == c.id { return .None }
     let .Some(i) = column_index(b.table, c) else { return .None }
     let width = c.width()
     .Some(b.table.columns[i].data.view_of()[b.span.start * width..b.span.end * width])
@@ -25,7 +26,7 @@ pub fn Batch.column(b: Batch, c: Component) -> Option<[u64]> {
 
 /// Look up a single record, including optional and sparse components.
 pub fn Batch.words(b: Batch, row: u64, c: Component) -> Option<[u64]> {
-    if row >= b.len() || b.output == .Some(c) { return .None }
+    if row >= b.len() || b.output == c.id || b.second == c.id { return .None }
     if c.pool == 0 {
         let .Some(i) = column_index(b.table, c) else { return .None }
         return .Some(column_words(b.table.columns[i], b.span.start + row))
@@ -47,7 +48,7 @@ pub fn World.each(w: World, q: Query, size: u64, visit: Batch -> ()) -> u64 {
         let row = 0u64
         while row < t.entities.len() {
             let .Some(span) = next_span(plan.filter, t, w.pools, w.graph, row, size) else { break }
-            visit(Batch { table: t, pools: w.pools, span, output: .None })
+            visit(Batch { table: t, pools: w.pools, span })
             n += span.end - span.start
             row = span.end
         }
@@ -74,7 +75,7 @@ pub fn World.update(
         let row = 0u64
         while row < w.tables[id].entities.len() {
             let .Some(span) = next_span(plan.filter, w.tables[id], w.pools, w.graph, row, size) else { break }
-            let batch = Batch { table: w.tables[id], pools: w.pools, span, output: .Some(output) }
+            let batch = Batch { table: w.tables[id], pools: w.pools, span, output: output.id }
             visit(batch, mut words[span.start * width..span.end * width])
             if !whole {
                 mark_written(mut w.tables[id].columns[i], span.start, span.end, version)
@@ -84,6 +85,53 @@ pub fn World.update(
         }
         w.tables[id].columns[i].data = move words
         if whole { w.tables[id].columns[i].full_write = version }
+    }
+    if n > 0 { w.change = version }
+    n
+}
+
+/// Lend two distinct dense outputs in a single traversal. Neither output
+/// can be read through the batch. All other columns remain available.
+pub fn World.update_two(
+    mut w: World, q: Query, first: Component, second: Component, size: u64,
+    visit: (Batch, mut [u64], mut [u64]) -> ()
+) -> u64 {
+    if size == 0 || first.id == second.id || first.pool != 0 || second.pool != 0 ||
+        first.words == 0 || second.words == 0 || !known(w, first) || !known(w, second) {
+        return 0
+    }
+    let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
+    let version = if w.change == std.u64.MAX { w.change } else { w.change + 1 }
+    let whole = plan.filter.rows.is_empty() && version != std.u64.MAX
+    let a = first.width()
+    let b = second.width()
+    let n = 0u64
+    let cursor = TableCursor {}
+    while next_table(mut cursor, plan, w.occupied) is .Some(id) {
+        let .Some(i) = column_index(w.tables[id], first) else { continue }
+        let .Some(j) = column_index(w.tables[id], second) else { continue }
+        let left = std.mem.replace(mut w.tables[id].columns[i].data, [])
+        let right = std.mem.replace(mut w.tables[id].columns[j].data, [])
+        let row = 0u64
+        while row < w.tables[id].entities.len() {
+            let .Some(span) = next_span(plan.filter, w.tables[id], w.pools, w.graph, row, size) else { break }
+            let batch = Batch {
+                table: w.tables[id], pools: w.pools, span, output: first.id, second: second.id
+            }
+            visit(batch, mut left[span.start * a..span.end * a], mut right[span.start * b..span.end * b])
+            if !whole {
+                mark_written(mut w.tables[id].columns[i], span.start, span.end, version)
+                mark_written(mut w.tables[id].columns[j], span.start, span.end, version)
+            }
+            n += span.end - span.start
+            row = span.end
+        }
+        w.tables[id].columns[i].data = move left
+        w.tables[id].columns[j].data = move right
+        if whole {
+            w.tables[id].columns[i].full_write = version
+            w.tables[id].columns[j].full_write = version
+        }
     }
     if n > 0 { w.change = version }
     n

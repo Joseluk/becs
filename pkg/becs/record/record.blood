@@ -35,6 +35,12 @@ pub fn World.bind_record<T: Record>(w: World, key: Component) -> Option<RecordKe
     .Some(record_key<T>(key))
 }
 
+/// Rebind a record from a known application schema after checkpoint load.
+pub fn World.record_at<T: Record>(w: World, index: u64) -> Option<RecordKey<T>> {
+    let .Some(key) = w.component_at(index) else { return .None }
+    w.bind_record<T>(key)
+}
+
 pub fn RecordKey.component<T>(k: RecordKey<T>) -> Component { k.key }
 
 pub fn RecordKey.set<T: Record>(mut k: RecordKey<T>, mut w: World, e: Entity, value: T) -> bool {

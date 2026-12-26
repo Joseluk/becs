@@ -35,6 +35,23 @@ pub fn RecordKey.update<T: Record>(
     written
 }
 
+/// Decode and edit two different dense components in the same pass.
+pub fn RecordKey.update_with<T: Record, U: Record>(
+    k: RecordKey<T>, mut w: World, q: Query, other: RecordKey<U>, size: u64,
+    edit: (Batch, u64, mut T, mut U) -> ()
+) -> u64 {
+    let written = 0u64
+    w.update_two(q, k.key, other.key, size) { b, mut left, mut right =>
+        for row in 0..b.len() {
+            let .Some(a) = k.read(left, row) else { continue }
+            let .Some(c) = other.read(right, row) else { continue }
+            edit(b, row, mut a, mut c)
+            if k.write(mut left, row, a) && other.write(mut right, row, c) { written += 1 }
+        }
+    }
+    written
+}
+
 /// Edit a sparse component in packed order, restricted to query matches.
 pub fn RecordKey.update_sparse<T: Record>(
     k: RecordKey<T>, mut w: World, q: Query, size: u64, edit: (Entity, mut T) -> ()

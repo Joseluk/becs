@@ -55,6 +55,8 @@ when the callback returns.
   a typed key for an existing registration, returning `.None` for an unknown
   component or a width mismatch. The caller chooses the schema. Equal widths
   cannot establish field meanings. Keep all keys with their own world.
+  `world.record_at<T>(index)` combines registration lookup with the same width
+  check when rebinding a [portable checkpoint](checkpoints.md).
 * `key.update(mut world, query, size) { batch, row, mut value => ... }`
   edits matching table values. Use
   `key.update_sparse(mut world, query, size) { entity, mut value => ... }`
@@ -62,6 +64,10 @@ when the callback returns.
   values written. As with [raw updates](queries.md), all rows lent count as
   changed even if the value stays equal. Wrong storage, zero size, tags
   and released queries visit no rows.
+* `a.update_with(mut world, query, b, size) { batch, row, mut left, mut right => ... }`
+  edits two dense records in one traversal. The keys must be distinct.
+  Both writes share one version. See the [consumer test](../examples/records/coordinated_tests.blood)
+  for an example with two mutable records and an optional sparse input.
 * When working directly with a flat column, use `key.read(words, row)` and
   `key.write(mut words, row, value)`. A partial final row invalidates the
   whole slice. Out-of-range rows give `.None` or `false`. A bare slice has
@@ -88,6 +94,7 @@ Define `Word` on your own field types to pack several small values together.
 | Signed and unsigned integers | Sign-extend or zero-extend on write. Read the low bits at the field width. |
 | `f16`, `f32`, `f64` | Store the exact bits in the low part of a word. Read them with `from_bits`, including infinities, signed zero and NaN payloads. |
 | `bool` | Store 0 or 1. Read any nonzero word as true. |
+| `Option<becs.Entity>` | The index occupies the low 32 bits and the generation occupies the high 32. Write zero for absence. Either part zero decodes as absent. Check liveness separately. |
 
 A read followed by a write can canonicalize unused high bits or a nonzero
 boolean. Use a `u64` for a field that must retain every input bit.

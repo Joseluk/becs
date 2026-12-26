@@ -35,8 +35,9 @@ replacement even if both operations occur in the same flush.
 `let branch = checkpoint.restore()` to start an independent world, or
 `let branch = checkpoint.into_world()` to consume the checkpoint without
 another copy. Recording and restoring copy live contents, slot state and cached
-query plans. Budget for an extra world per retained checkpoint. There is no
-on-disk format or automatic history. External resources, schedules, input
+query plans. Budget for an extra world per retained checkpoint. For a stable
+binary representation, use the [portable codec](checkpoints.md) and recreate
+your query plans on load. External resources, schedules, input
 queues and commands belong to the caller. Clone a command buffer before
 flushing it to replay a frame.
 

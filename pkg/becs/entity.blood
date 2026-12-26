@@ -73,6 +73,12 @@ pub fn World.alive(w: World, e: Entity) -> bool {
     slot.table != VACANT && slot.generation == e.version
 }
 
+/// Resolve an external identity only if its complete pair is currently live.
+pub fn World.resolve(w: World, index: u32, generation: u32) -> Option<Entity> {
+    let .Some(e) = Entity.from_parts(index, generation) else { return .None }
+    if w.alive(e) { .Some(e) } else { .None }
+}
+
 /// Allocate a fresh identity, or return None if the slot limit is reached.
 pub fn World.spawn(mut w: World) -> Option<Entity> {
     allocate(mut w, 0)

@@ -10,6 +10,7 @@ application identity if they must outlive a world.
 | `becs.World.with_limit(limit: u32) -> becs.World` | At most this many slots, allocated on demand. Zero is valid. |
 | `world.spawn() -> Option<becs.Entity>` | A live identity, or `.None` if no slot is available. |
 | `world.alive(e) -> bool` | True only for a live slot with the same generation. |
+| `world.resolve(index: u32, generation: u32) -> Option<becs.Entity>` | Validate a pair and its liveness in one call. |
 | `world.despawn(e) -> bool` | Invalidates a live identity immediately. A repeated or stale request returns false and does nothing. |
 | `world.clear()` | Despawn all live entities in descending slot order. Preserve generation history and registrations. |
 | `world.len() -> u64`, `world.is_empty() -> bool` | Count live entities only. |
@@ -20,6 +21,11 @@ application identity if they must outlive a world.
 `Entity` supports copy, equality and hashing. Its memory layout is private. Passing
 a pair of integers to `from_parts` never creates a slot, reserves memory or revives an entity.
 A plausible pair can be forged. Liveness does not confer authority.
+
+An `Option<becs.Entity>` field in a [typed record](records.md) stores both
+parts. It can still contain an expired reference. Follow a stored reference
+only after checking its owning world. Use [relations](relations.md) for links
+that should disappear automatically with either endpoint.
 
 The free list reuses the most recently released slot first. Each reuse advances its
 generation by one. Releasing generation `u32.MAX` retires the slot permanently, even

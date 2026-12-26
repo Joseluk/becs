@@ -27,6 +27,7 @@ assert w.remove(e, asleep)
 | `add(e, tag)` | Attach a zero-width tag. Repeating the operation succeeds without another write. |
 | `get(e, key)` | Optional scalar. A missing component and a non-scalar both give `.None`. |
 | `get_words(e, key)` | Optional borrowed record. A present tag has an empty record. |
+| `edit(e, key) { mut words => ... }` | Edit one present table or sparse record in place. Tags, missing values and stale entities return false without advancing the cursor. |
 | `has(e, key)`, `remove(e, key)` | Test membership or remove once. Both reject stale entities. |
 | `version()`, `change_of(e, key)` | Read a change cursor or the optional added and last-written versions. |
 
@@ -36,6 +37,9 @@ Removing a component discards its history. Re-adding it starts a new lifetime.
 Versions count component writes, independently of frames and wall time.
 
 ## Typed access
+
+For several fields, use [derived records](records.md). They support both
+storage kinds, optional reads and one or two typed outputs in a single pass.
 
 Use `world.key<T>(storage)` for a type that implements `becs.Word`. The two
 conversion functions are explicit, so the component's representation can be independent

@@ -1,0 +1,115 @@
+namespace becs
+
+@budget(max_heap_allocs: 0)
+priv fn integrate_two(mut w: World, q: Query, a: Component, b: Component, dt: Component) -> u64 {
+    w.update_two(q, a, b, 13) { batch, mut coords, mut speed =>
+        assert batch.column(a).is_none() && batch.column(b).is_none()
+        assert batch.words(0, a).is_none() && batch.words(0, b).is_none()
+        let .Some(delta) = batch.column(dt) else {
+            assert false
+            return
+        }
+        assert coords.len() == batch.len() * 2 && speed.len() == batch.len()
+        for row in 0..batch.len() {
+            speed[row] += delta[row]
+            coords[2 * row] += speed[row]
+            coords[2 * row + 1] += 2
+        }
+    }
+}
+
+test "two exclusive columns share one version even across table, width and batch boundaries" {
+    let w = World.new()
+    let x = w.register_words(.Table, 2)
+    let v = w.register(.Table)
+    let dt = w.register(.Table)
+    let marker = w.register_words(.Table, 0)
+    let paused = w.register_words(.Sparse, 0)
+    let q = w.query(Filter.new().with(dt))
+    let ids = Vec.with_capacity<Entity>(531)
+    for i in 0u64..531 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.set_words(e, x, [i, 0])
+        assert w.set(e, dt, 3)
+        if i < 530 { assert w.set(e, v, 4) }
+        if i % 2 == 0 { assert w.add(e, marker) }
+        if i % 4 == 0 { assert w.add(e, paused) }
+    }
+    let before = w.version()
+    assert integrate_two(mut w, q, x, v, dt) == 530
+    let at = w.version()
+    assert at == before + 1
+    let both = w.query(Filter.new().changed(x, before).changed(v, before))
+    assert w.count(both) == 530
+    let active = w.query(Filter.new().changed(v, before).without(paused))
+    let again = integrate_two(mut w, active, x, v, dt)
+    assert again == 397 && w.version() == at + 1
+    assert w.since(both, at) && w.count(both) == again
+    for i in 0..ids.len() {
+        let e = ids[i]
+        let .Some(values) = w.get_words(e, x) else {
+            assert false
+            return
+        }
+        if i == 530 {
+            assert values[0] == i && values[1] == 0 && !w.has(e, v)
+        } else if i % 4 == 0 {
+            assert values[0] == i + 7 && values[1] == 2 && w.get(e, v) == .Some(7)
+        } else {
+            assert values[0] == i + 17 && values[1] == 4 && w.get(e, v) == .Some(10)
+        }
+    }
+}
+
+test "two-column rejection never lends aliasing or partial output" {
+    let w = World.new()
+    let a = w.register(.Table)
+    let b = w.register(.Table)
+    let tag = w.register_words(.Table, 0)
+    let sparse = w.register(.Sparse)
+    let e = spawn_one(mut w)
+    assert w.set(e, a, 3) && w.set(e, sparse, 9) && w.add(e, tag)
+    let q = w.query(Filter.new())
+    let cursor = w.version()
+    for other in [a, b, tag, sparse] {
+        assert w.update_two(q, a, other, 64) { _, mut _, mut _ => assert false } == 0
+    }
+    assert w.version() == cursor && w.get(e, a) == .Some(3)
+    assert w.set(e, b, 4)
+    let now = w.version()
+    assert w.update_two(q, a, b, 0) { _, mut _, mut _ => assert false } == 0
+    assert w.release_query(q)
+    assert w.update_two(q, b, a, std.u64.MAX) { _, mut _, mut _ => assert false } == 0
+    assert w.version() == now && w.get(e, b) == .Some(4)
+}
+
+test "single-record edits borrow exact widths and reject stale handles" {
+    for storage in [Storage.Table, Storage.Sparse] {
+        let w = World.new()
+        let a = w.register_words(storage, 3)
+        let tag = w.register_words(storage, 0)
+        let e = spawn_one(mut w)
+        assert !w.edit(e, a) { mut _ => assert false }
+        assert w.set_words(e, a, [1, 2, 3])
+        let first = w.version()
+        assert w.edit(e, a) { mut data =>
+            assert data.len() == 3
+            data[1] = data[0] + data[2]
+        }
+        let .Some(record) = w.get_words(e, a) else {
+            assert false
+            return
+        }
+        assert record[1] == 4
+        assert w.change_of(e, a) == .Some(Change { added: first, written: first + 1 })
+        assert w.add(e, tag)
+        assert !w.edit(e, tag) { mut _ => assert false }
+        assert w.despawn(e)
+        let fresh = spawn_one(mut w)
+        assert w.set_words(fresh, a, [4, 5, 6])
+        let at = w.version()
+        assert !w.edit(e, a) { mut _ => assert false }
+        assert w.version() == at && w.alive(fresh)
+    }
+}

@@ -74,6 +74,11 @@ bound before the next query. Full-column writes still take one stamp.
   arrival version so a later migration cannot inherit a write that preceded it.
   Partial writes stamp only matching rows. The [allocation test](../pkg/becs/query/change_tests.blood)
   checks the dense update path with a zero-allocation budget.
+* `w.update_two(q, first, second, size) { batch, mut left, mut right => ... }`
+  lends two distinct, nonempty table columns. A missing output skips the table.
+  Aliased outputs, tags and sparse outputs visit nothing. The read accessors
+  hide both outputs. Their flat slices respect the individual record widths
+  and share a single write version. See [two-output tests](../pkg/becs/query/two_tests.blood).
 * `w.ordered(q)` returns a vector in ascending entity index order, independent
   of table history. `w.ordered_into(q, mut ids)` clears and reuses an existing
   vector. For dense table-only queries covering at least a quarter of issued

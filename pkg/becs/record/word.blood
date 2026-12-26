@@ -61,3 +61,16 @@ impl Word for bool {
     fn pack(value: bool) -> u64 { if value { 1 } else { 0 } }
     fn unpack(bits: u64) -> bool { bits != 0 }
 }
+
+// Optional references have a total decoding rule. A raw word never
+// establishes liveness. Use alive before following a component reference.
+impl Word for Option<Entity> {
+    fn pack(value: Option<Entity>) -> u64 {
+        let .Some(e) = value else { return 0 }
+        (e.generation().to_u64() << 32) | e.index().to_u64()
+    }
+
+    fn unpack(bits: u64) -> Option<Entity> {
+        Entity.from_parts(bits.to_u32(), (bits >> 32).to_u32())
+    }
+}

@@ -140,6 +140,31 @@ pub fn World.has(w: World, e: Entity, c: Component) -> bool {
     column_index(w.tables[slot.table], c).is_some()
 }
 
+priv fn edit_value(mut col: Column, row: u64, version: u64, visit: (mut [u64]) -> ()) {
+    let start = row * col.key.width()
+    let end = start + col.key.width()
+    visit(mut col.data[start..end])
+    mark_written(mut col, row, row + 1, version)
+}
+
+/// Edit an existing nonempty record in place. Failure leaves the cursor
+/// unchanged. The callback cannot change the structure of the world.
+pub fn World.edit(mut w: World, e: Entity, key: Component, visit: (mut [u64]) -> ()) -> bool {
+    if key.words == 0 || !w.alive(e) || !known(w, key) { return false }
+    if key.pool != 0 {
+        let p = key.pool - 1
+        let .Some(row) = sparse_row(w.pools[p], e) else { return false }
+        let version = next_change(mut w)
+        edit_value(mut w.pools[p].column, row, version, visit)
+    } else {
+        let slot = w.slots[e.slot.to_u64() - 1]
+        let .Some(i) = column_index(w.tables[slot.table], key) else { return false }
+        let version = next_change(mut w)
+        edit_value(mut w.tables[slot.table].columns[i], slot.row.to_u64(), version, visit)
+    }
+    true
+}
+
 pub fn World.change_of(w: World, e: Entity, c: Component) -> Option<Change> {
     if !w.alive(e) || !known(w, c) { return .None }
     if c.pool != 0 {

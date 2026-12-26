@@ -39,6 +39,7 @@ test "resume the one-score schema" {
 | `World.from_checkpoint(bytes: [u8], schema: u64, limits: CheckpointLimits)` | An independent `World` or a typed `CheckpointError` failure |
 | `world.component_at(index: u64)` | `Option<Component>` by zero-based component registration order |
 | `world.key_at<T: Word>(index: u64)` | `Option<Key<T>>` for a one-word component at that same index |
+| `world.record_at<T: Record>(index: u64)` | `Option<RecordKey<T>>` if a registered component has the required width |
 | `world.relation_at(index: u64)` | `Option<Relation>` by zero-based relation registration order |
 
 Choose a schema ID for an exact sequence of component layouts, relation kinds

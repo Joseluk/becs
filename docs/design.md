@@ -36,7 +36,7 @@ adjacency can visit just its sources. For many independent, changing flags,
 sparse storage avoids the product of flag combinations. Plan lifetimes and
 table and page high-water marks matter for workloads with changing schemas.
 
-A `World` has one writer. A batch supplies one exclusive output and read access
+A `World` has one writer. A batch supplies up to two exclusive table outputs and read access
 to other table columns. This uses Blood's borrow checker to keep structural
 changes outside the loop. A deferred command records a full handle and checks
 it again during playback. Code that needs canonical order can pay for an
@@ -50,7 +50,8 @@ iteration drive simulation order.
   while schemas, graph size, retained capacity and snapshots also consume memory.
 * The component ABI consists of explicit words and tags. There are no native
   object lifecycle hooks or borrowed pointer components.
-* Queries implement conjunction, exclusions, versions and direct relation terms.
+* Queries implement conjunction, grouped disjunction, exclusions, versions and direct relation terms.
   There is no expression parser, wildcard variable binding or automatic traversal.
-* Snapshots are in-memory values for the same program and schema. Deterministic
-  replay also requires stable external input, arithmetic and system order.
+* Snapshots are in-memory values for the same program and schema. Portable
+  checkpoints carry world data and require schema checks and new query plans.
+  Deterministic replay also requires stable external input, arithmetic and system order.
