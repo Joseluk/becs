@@ -136,30 +136,36 @@ priv fn read_checkpoint_free(mut w: World, mut r: std.bytes.Reader, count: u64) 
     }
 }
 
-// Each packed member starts unclaimed. A slot supplies exactly as many keys
-// as it owns, in head-to-tail order. Reject reuse before writing either link.
+// The format ceiling for registered components is below MEMBER_MASK.
+// Rebuild each membership list in wire order, rejecting any repeated key
+// before it can form a cycle. Every entry must refer to an actual pool row.
 priv fn read_checkpoint_memberships(mut w: World, mut r: std.bytes.Reader) fails { CheckpointError } {
     for i in 0..w.slots.len() {
         let count = w.slots[i].sparse
         if count == 0 { continue }
         let e = Entity { slot: (i + 1).to_u32(), version: w.slots[i].generation }
         let prev = 0u64
-        let last = 0u64
-        for _ in 0..count {
+        let state = 0u64
+        for position in 0..count {
             let .Some(c) = w.component_at(read32(mut r)?.to_u64()) else { fail .Malformed }
             if c.pool == 0 { fail .Malformed }
             let p = c.pool - 1
-            let .Some(row) = sparse_row(w.pools[p], e) else { fail .Malformed }
-            if w.pools[p].links[row].prev != std.u64.MAX { fail .Malformed }
-            if prev == 0 {
-                w.slots[i].sparse = c.pool
+            if sparse_row(w.pools[p], e).is_none() { fail .Malformed }
+            if count <= 3 {
+                if inline_has(state, c.pool) { fail .Malformed }
+                state = state | (c.pool << (21 * position))
             } else {
-                w.pools[prev - 1].links[last].next = c.pool
+                if w.pools[p].links.contains(e.slot) { fail .Malformed }
+                if prev == 0 {
+                    state = linked_head(c.pool)
+                } else {
+                    set_neighbor(mut w.pools[prev - 1], e.slot, c.pool, true)
+                }
+                w.pools[p].links.insert(e.slot, Neighbors { prev, next: 0 })
+                prev = c.pool
             }
-            w.pools[p].links[row].prev = prev
-            prev = c.pool
-            last = row
         }
+        w.slots[i].sparse = state
     }
 }
 
@@ -173,7 +179,6 @@ priv fn read_checkpoint_sparse(
         if rows > w.len() { fail .Malformed }
         charge_rows(mut budget, rows, 1, w.pools[p].column.key.width(), true)?
         w.pools[p].entities.reserve(rows)
-        w.pools[p].links.reserve(rows)
         reserve_records(mut w.pools[p].column, rows)
         for row in 0..rows {
             let e = checkpoint_entity(w, read32(mut r)?)?
@@ -182,7 +187,6 @@ priv fn read_checkpoint_sparse(
             if !has_page(w.pools[p], index / PAGE_SIZE) { charge_pages(mut budget, 1)? }
             read_checkpoint_record(mut w.pools[p].column, mut r, version)?
             w.pools[p].entities.push(e)
-            w.pools[p].links.push(Neighbors { prev: std.u64.MAX, next: 0 })
             set_entry(mut w.pools[p], e, (row + 1).to_u32())
             w.slots[index].sparse += 1
         }

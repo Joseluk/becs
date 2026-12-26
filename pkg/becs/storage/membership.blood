@@ -1,0 +1,98 @@
+namespace becs
+
+// The low 63 bits can hold three ordered 21-bit pool numbers. The high bit
+// selects the linked representation for longer lists or larger numbers.
+// This is an internal optimization. Both forms have identical traversal and
+// checkpoint order, with the most recently attached key first.
+priv const LINKED: u64 = 0x8000000000000000
+priv const MEMBER_MASK: u64 = 0x1fffff
+
+@inline
+priv fn member_head(state: u64) -> u64 {
+    if state < LINKED { state & MEMBER_MASK } else { state ^ LINKED }
+}
+
+priv fn linked_head(id: u64) -> u64 {
+    if id == 0 { 0 } else { LINKED | id }
+}
+
+@inline
+priv fn inline_has(state: u64, id: u64) -> bool {
+    (state & MEMBER_MASK) == id || ((state >> 21) & MEMBER_MASK) == id || (state >> 42) == id
+}
+
+priv fn next_member(pool: Sparse, e: Entity, state: u64) -> u64 {
+    if state < LINKED { return state >> 21 }
+    let .Some(link) = pool.links.get_cloned(e.slot) else {
+        assert false
+        return 0
+    }
+    linked_head(link.next)
+}
+
+priv fn set_neighbor(mut pool: Sparse, slot: u32, other: u64, forward: bool) {
+    let .Some(i) = pool.links.index_of_opt(slot) else {
+        assert false
+        return
+    }
+    pool.links.with_value_mut(i) { mut link =>
+        if forward { link.next = other } else { link.prev = other }
+    }
+}
+
+priv fn link_member(mut pools: Vec<Sparse>, slot: u32, state: u64, id: u64) -> u64 {
+    let head = member_head(state)
+    if state < LINKED {
+        // Promote this entity only. A single promotion must not allocate a
+        // neighbor array for every other member of each of these pools.
+        let tail = state
+        let prev = id
+        while tail != 0 {
+            let item = tail & MEMBER_MASK
+            tail = tail >> 21
+            pools[item - 1].links.insert(slot, Neighbors { prev, next: tail & MEMBER_MASK })
+            prev = item
+        }
+    } else {
+        set_neighbor(mut pools[head - 1], slot, id, false)
+    }
+    pools[id - 1].links.insert(slot, Neighbors { prev: 0, next: head })
+    linked_head(id)
+}
+
+priv fn unlink_member(mut pools: Vec<Sparse>, slot: u32, state: u64, id: u64) -> u64 {
+    let .Some(link) = pools[id - 1].links.remove(slot) else {
+        assert false
+        return state
+    }
+    if link.prev != 0 { set_neighbor(mut pools[link.prev - 1], slot, link.next, true) }
+    if link.next != 0 { set_neighbor(mut pools[link.next - 1], slot, link.prev, false) }
+    if link.prev == 0 { linked_head(link.next) } else { state }
+}
+
+// Collapse small lists at explicit maintenance points. Ordinary removal
+// never has to count the remaining memberships.
+priv fn compact_memberships(mut w: World) {
+    if w.pools.is_empty() { return }
+    for i in 0..w.slots.len() {
+        let state = w.slots[i].sparse
+        if state < LINKED { continue }
+        let e = Entity { slot: (i + 1).to_u32(), version: w.slots[i].generation }
+        let tail = state
+        let packed = 0u64
+        for j in 0u64..3 {
+            if tail == 0 { break }
+            let id = member_head(tail)
+            if id > MEMBER_MASK { break }
+            packed = packed | (id << (j * 21))
+            tail = next_member(w.pools[id - 1], e, tail)
+        }
+        if tail != 0 { continue }
+        w.slots[i].sparse = packed
+        while packed != 0 {
+            let p = (packed & MEMBER_MASK) - 1
+            w.pools[p].links.remove(e.slot)
+            packed = packed >> 21
+        }
+    }
+}

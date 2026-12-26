@@ -28,6 +28,7 @@ pub struct WorldStats {
     pub transitions: u64 = 0
     pub pools: u64
     pub index_pages: u64 = 0
+    pub linked_records: u64 = 0
     pub spare_pages: u64 = 0
     pub pairs: u64
     pub edge_slots: u64
@@ -66,6 +67,7 @@ pub fn World.stats(w: World) -> WorldStats {
     }
     for p in w.pools {
         report.index_pages += p.page_count
+        report.linked_records += p.links.len()
         if !p.spare.is_empty() { report.spare_pages += 1 }
         report.sparse.rows += p.entities.len()
         report.sparse.row_capacity += p.entities.cap()

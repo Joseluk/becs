@@ -54,12 +54,13 @@ priv fn write_checkpoint_sparse(mut out: std.bytes.Bytes, w: World) fails { Chec
     if w.pools.is_empty() { return }
     for i in 0..w.slots.len() {
         let e = Entity { slot: (i + 1).to_u32(), version: w.slots[i].generation }
-        let id = w.slots[i].sparse
-        while id != 0 {
+        let state = w.slots[i].sparse
+        while state != 0 {
+            let id = member_head(state)
             let pool = w.pools[id - 1]
-            let .Some(row) = sparse_row(pool, e) else { fail .Malformed }
+            if sparse_row(pool, e).is_none() { fail .Malformed }
             out.push_u32_le(pool.column.key.id.to_u32())
-            id = pool.links[row].next
+            state = next_member(pool, e, state)
         }
     }
 }

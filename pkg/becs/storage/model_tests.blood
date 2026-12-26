@@ -30,11 +30,18 @@ priv fn check_rows(w: World) {
     }
     assert count == w.len()
     for pool in w.pools {
-        assert pool.entities.len() == pool.links.len()
+        assert pool.entities.len() >= pool.links.len()
         assert pool.entities.len() == pool.column.changes.len()
         for row in 0..pool.entities.len() {
             let e = pool.entities[row]
             assert w.alive(e)
+            let state = w.slots[e.slot.to_u64() - 1].sparse
+            if state < LINKED {
+                assert inline_has(state, pool.column.key.pool)
+                assert !pool.links.contains(e.slot)
+            } else {
+                assert pool.links.contains(e.slot)
+            }
             assert sparse_row(pool, e) == .Some(row)
         }
     }

@@ -41,15 +41,16 @@ pub fn World.instantiate(mut w: World, template: Entity) -> Option<Entity> {
         append_words(mut columns[i], column_words(source, row), stamp)
     }
     w.tables[dest].columns = move columns
-    let pool = slot.sparse
+    let state = slot.sparse
     let scratch = Vec.new<u64>()
-    while pool != 0 {
+    while state != 0 {
+        let pool = member_head(state)
         let index = sparse_row(w.pools[pool - 1], template) ?? 0
-        let next = w.pools[pool - 1].links[index].next
+        let next = next_member(w.pools[pool - 1], template, state)
         scratch.clear()
         for value in column_words(w.pools[pool - 1].column, index) { scratch.push(value) }
         set_sparse(mut w, e, pool, scratch, version)
-        pool = next
+        state = next
     }
     .Some(e)
 }

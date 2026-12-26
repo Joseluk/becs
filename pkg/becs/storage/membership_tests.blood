@@ -1,0 +1,97 @@
+namespace becs
+
+test "one exceptional entity can spill without allocating links for its peers" {
+    let w = World.new()
+    let a = w.register(.Sparse)
+    let b = w.register(.Sparse)
+    let c = w.register(.Sparse)
+    let d = w.register(.Sparse)
+    let ids = Vec.with_capacity<Entity>(2049)
+    for i in 0u64..2049 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.set(e, a, i) && w.set(e, b, i + 1) && w.set(e, c, i + 2)
+    }
+    assert w.stats().linked_records == 0
+    let e = ids[37]
+    assert w.set(e, d, 40)
+    assert w.stats().linked_records == 4 && w.get(e, c) == .Some(39)
+    assert w.remove(e, b)
+    assert w.stats().linked_records == 3
+    let before = w.checkpoint(18, CheckpointLimits {})?
+    w.compact()
+    assert w.stats().linked_records == 0 && w.checkpoint(18, CheckpointLimits {})? == before
+    let fresh = World.from_checkpoint(before, 18, CheckpointLimits {})?
+    assert fresh.stats().linked_records == 0
+    for candidate in [e, ids[2048], ids[0]] {
+        assert w.despawn(candidate) && fresh.despawn(candidate)
+    }
+    assert w.checkpoint(18, CheckpointLimits {})? == fresh.checkpoint(18, CheckpointLimits {})?
+    check_rows(w)
+    check_rows(fresh)
+}
+
+test "all inline removal permutations preserve the original membership order on the wire" {
+    for first in 0u64..3 {
+        for second in 0u64..3 {
+            if first == second { continue }
+            let w = World.new()
+            let keys = Vec.with_capacity<Component>(3)
+            let e = spawn_one(mut w)
+            for i in 0u64..3 {
+                let key = w.register(.Sparse)
+                keys.push(key)
+                assert w.set(e, key, i)
+            }
+            assert w.remove(e, keys[first])
+            let bytes = w.checkpoint(61, CheckpointLimits {})?
+            let loaded = World.from_checkpoint(bytes, 61, CheckpointLimits {})?
+            assert loaded.checkpoint(61, CheckpointLimits {})? == bytes
+            assert loaded.remove(e, keys[second])
+            let remaining = 3 - first - second
+            assert loaded.get(e, keys[remaining]) == .Some(remaining)
+            assert loaded.despawn(e) && loaded.stats().sparse.rows == 0
+        }
+    }
+}
+
+test "large sparse sets retain full identities across spill, migration and reuse" (seed: u64) {
+    let state = seed
+    let w = World.new()
+    let keys = Vec.with_capacity<Component>(96)
+    let dense = w.register(.Table)
+    for _ in 0..96 { keys.push(w.register(.Sparse)) }
+    let .Some(template) = w.prefab() else {
+        assert false
+        return
+    }
+    for i in 0..keys.len() { assert w.set(template, keys[i], i * 7) }
+    let .Some(e) = w.instantiate(template) else {
+        assert false
+        return
+    }
+    let present = Vec.filled(keys.len(), true)
+    for step in 0u64..512 {
+        let i = draw(mut state, keys.len())
+        if present[i] { assert w.remove(e, keys[i]) } else { assert w.set(e, keys[i], i * 7) }
+        present[i] = !present[i]
+        if step % 31 == 0 {
+            assert w.set(e, dense, step)
+            let bytes = w.checkpoint(44, CheckpointLimits {})?
+            w = World.from_checkpoint(bytes, 44, CheckpointLimits {})?
+            w.compact()
+            assert w.checkpoint(44, CheckpointLimits {})? == bytes
+            check_rows(w)
+        }
+    }
+    for i in 0..keys.len() {
+        assert w.has(e, keys[i]) == present[i]
+        assert w.get(template, keys[i]) == .Some(i * 7)
+    }
+    assert w.despawn(e)
+    let replacement = spawn_one(mut w)
+    for key in keys { assert !w.has(replacement, key) && !w.has(e, key) }
+    assert w.despawn(template)
+    assert w.stats().linked_records == 0 && w.stats().sparse.rows == 0
+    check_rows(w)
+}

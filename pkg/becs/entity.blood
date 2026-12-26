@@ -113,7 +113,7 @@ pub fn World.despawn(mut w: World, e: Entity) -> bool {
     let i = e.slot.to_u64() - 1
     detach_entity(mut w.graph, e, mut w.removals)
     while w.slots[i].sparse != 0 {
-        let pool = w.slots[i].sparse
+        let pool = member_head(w.slots[i].sparse)
         drop_sparse(mut w, e, pool)
     }
     erase_row(mut w, w.slots[i].table, w.slots[i].row.to_u64())

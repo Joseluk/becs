@@ -18,6 +18,12 @@ valid. Empty table IDs and signatures stay in the world so a future refill uses
 the same position in a query. Reusing an emptied layout reconstructs its
 columns. The first use of a discarded transition rebuilds its cache entry.
 
+`stats().linked_records` counts out-of-line sparse memberships. The first
+three pool numbers normally fit in the slot. Larger sets use an ordered link
+per member. Compaction moves small sets back into their slot when possible.
+This only changes the index representation. Packed order and checkpoint
+bytes stay the same.
+
 Compaction is synchronous and may temporarily hold old and new storage. Graph
 compaction uses the same canonical edge order as portable checkpoints. The
 time depends on the historical high-water mark of the direct adjacency index

@@ -24,13 +24,13 @@ priv struct Sparse {
     spare: Vec<u32>
     entities: Vec<Entity>
     column: Column
-    links: Vec<Neighbors>
+    links: Map<u32, Neighbors>
 }
 
 priv fn new_sparse(c: Component) -> Sparse {
     Sparse {
         near: [], far: Map.new(), page_count: 0, spare: []
-        entities: [], column: new_column(c), links: []
+        entities: [], column: new_column(c), links: Map.new()
     }
 }
 
@@ -130,22 +130,21 @@ priv fn set_entry(mut pool: Sparse, e: Entity, entry: u32) {
     }
 }
 
-// Doubly link memberships by pool number. Removing an entity visits only
-// the pools it actually belongs to, irrespective of how many are registered.
 priv fn set_sparse(mut w: World, e: Entity, pool: u64, words: [u64], version: u64) {
     let p = pool - 1
-    if sparse_row(w.pools[p], e) is .Some(row) {
-        replace_words(mut w.pools[p].column, row, words, version)
-        return
-    }
     let index = e.slot.to_u64() - 1
-    let head = w.slots[index].sparse
-    if head != 0 {
-        let row = sparse_row(w.pools[head - 1], e) ?? 0
-        w.pools[head - 1].links[row].prev = pool
+    let state = w.slots[index].sparse
+    if state >= LINKED || inline_has(state, pool) {
+        if sparse_row(w.pools[p], e) is .Some(row) {
+            replace_words(mut w.pools[p].column, row, words, version)
+            return
+        }
     }
-    w.slots[index].sparse = pool
-    w.pools[p].links.push(Neighbors { prev: 0, next: head })
+    if pool <= MEMBER_MASK && state >> 42 == 0 {
+        w.slots[index].sparse = (state << 21) | pool
+    } else {
+        w.slots[index].sparse = link_member(mut w.pools, e.slot, state, pool)
+    }
     w.pools[p].entities.push(e)
     let entry = w.pools[p].entities.len().to_u32()
     set_entry(mut w.pools[p], e, entry)
@@ -155,27 +154,25 @@ priv fn set_sparse(mut w: World, e: Entity, pool: u64, words: [u64], version: u6
 priv fn drop_sparse(mut w: World, e: Entity, pool: u64) -> bool {
     let p = pool - 1
     let .Some(row) = sparse_row(w.pools[p], e) else { return false }
-    let link = w.pools[p].links[row]
-    if link.prev == 0 {
-        w.slots[e.slot.to_u64() - 1].sparse = link.next
+    let index = e.slot.to_u64() - 1
+    let state = w.slots[index].sparse
+    if state >= LINKED {
+        w.slots[index].sparse = unlink_member(mut w.pools, e.slot, state, pool)
+    } else if (state & MEMBER_MASK) == pool {
+        w.slots[index].sparse = state >> 21
+    } else if ((state >> 21) & MEMBER_MASK) == pool {
+        w.slots[index].sparse = (state & MEMBER_MASK) | ((state >> 42) << 21)
     } else {
-        let i = sparse_row(w.pools[link.prev - 1], e) ?? 0
-        w.pools[link.prev - 1].links[i].next = link.next
-    }
-    if link.next != 0 {
-        let i = sparse_row(w.pools[link.next - 1], e) ?? 0
-        w.pools[link.next - 1].links[i].prev = link.prev
+        w.slots[index].sparse = state & ((1u64 << 42) - 1)
     }
     let last = w.pools[p].entities.len() - 1
     if row != last {
         let moved = w.pools[p].entities[last]
         w.pools[p].entities[row] = moved
-        w.pools[p].links[row] = w.pools[p].links[last]
         set_entry(mut w.pools[p], moved, (row + 1).to_u32())
     }
     set_entry(mut w.pools[p], e, 0)
     w.pools[p].entities.truncate(last)
-    w.pools[p].links.truncate(last)
     erase_words(mut w.pools[p].column, row, last)
     true
 }

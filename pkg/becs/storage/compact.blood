@@ -45,6 +45,7 @@ pub fn World.compact(mut w: World) {
     fit_buffer(mut w.slots)
     fit_buffer(mut w.components)
     fit_buffer(mut w.removals.items)
+    compact_memberships(mut w)
     for t in mut w.tables {
         if t.entities.is_empty() { continue }
         t.edges = Map.new()
@@ -55,7 +56,11 @@ pub fn World.compact(mut w: World) {
     for p in mut w.pools {
         if p.entities.is_empty() { continue }
         fit_buffer(mut p.entities)
-        fit_buffer(mut p.links)
+        if p.links.capacity() > p.links.len() * 2 {
+            let links = Map.with_capacity<u32, Neighbors>(p.links.len())
+            let old = std.mem.replace(mut p.links, move links)
+            for entry in move old.into_entries() { p.links.insert(entry.0, entry.1) }
+        }
         fit_column(mut p.column)
         if p.near.len() > p.page_count * 2 + 2 || p.far.capacity() > p.far.len() * 2 {
             p.near = []

@@ -88,8 +88,9 @@ existing entities with a single table transfer per entity.
   the [sparse sets in EnTT](https://github.com/skypjack/entt/wiki/Entity-Component-System).
   Low page numbers use direct headers that grow in proportion to page occupancy.
   Isolated high indices use a map. Only occupied pages need entry buffers.
-  Doubly linked memberships let
-  despawn visit just the entity's pools. Sparse membership is a per-row test in a
+  Up to three small pool numbers fit directly in the slot. Entities with
+  longer lists or larger numbers use links only for their own memberships.
+  Either way, despawning visits just the entity's pools. Sparse membership is a per-row test in a
   table query. [Sparse batches](queries.md#starting-from-sparse-members)
   let a rare component drive the scan instead.
 
