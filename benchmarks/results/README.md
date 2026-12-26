@@ -1,8 +1,9 @@
 # Movement measurements
 
-The [next measured revision](975b178/README.md) adds sparse churn, retargeting,
-fragmented tables and paired query probes. The historical series below remains
-available for its exact revision.
+See [9106389](9106389/README.md) for all four workloads after sparse storage
+and access improvements. [975b178](975b178/README.md) introduced sparse
+churn, retargeting, fragmented tables and paired query probes. The original
+movement series below remains available for its exact revision.
 
 Local samples on 26 December 2026. All four programs produced the same
 counts, sums and sum of squared coordinates as the independent Python
