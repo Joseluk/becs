@@ -58,7 +58,7 @@ jobs:
 
   apple:
     name: macOS and iOS arm64
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       BLOOD_SHA256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
