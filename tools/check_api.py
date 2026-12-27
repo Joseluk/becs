@@ -9,6 +9,27 @@ import tempfile
 SAMPLES = {
     "valid": """
 pub fn check(w: becs.World, e: becs.Entity) -> bool { w.alive(e) }
+pub fn forward(w: becs.World, r: becs.Relation, e: becs.Entity, visit: becs.Entity -> ()) -> u64 {
+    w.each_source(r, e, visit)
+}
+""",
+    "edit_while_visiting_sources": """
+pub fn illegal(mut w: becs.World, r: becs.Relation, e: becs.Entity) {
+    let _ = w.each_source(r, e) { source => let _ = w.despawn(source) }
+}
+""",
+    "sparse_batch_escape": """
+pub fn illegal(w: becs.World, q: becs.Query, key: becs.Component) -> u64 {
+    let saved: Option<[u64]> = .None
+    let _ = w.each_sparse(q, key, 64) { _, words => saved = .Some(words) }
+    let .Some(values) = saved else { return 0 }
+    values[0]
+}
+""",
+    "edit_during_sparse_update": """
+pub fn illegal(mut w: becs.World, q: becs.Query, key: becs.Component) {
+    let _ = w.update_sparse(q, key, 32) { ids, mut _ => let _ = w.remove(ids[0], key) }
+}
 """,
     "private_slot": """
 pub fn illegal(e: becs.Entity) -> u32 { e.slot }
@@ -90,6 +111,9 @@ pub fn illegal(mut w: becs.World, e: becs.Entity, key: becs.Component) -> u64 {
 }
 
 EXPECTED = {
+    "edit_while_visiting_sources": "call_aliases",
+    "sparse_batch_escape": "view_escapes",
+    "edit_during_sparse_update": "call_aliases",
     "private_slot": "sealed_field_read",
     "private_fields": "privacy_violation",
     "record_after_delete": "live_view",
