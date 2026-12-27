@@ -71,7 +71,10 @@ def draw_png(image, png, chrome):
         svg, page = scratch / "card.svg", scratch / "page.html"
         svg.write_text(image.svg(), encoding="utf-8", newline="\n")
         page.write_text(f'<body style="margin:0;background:#0c0c0c"><img src="{svg.as_uri()}" style="display:block">', encoding="utf-8")
-        options = ["--headless=new", "--hide-scrollbars", "--no-first-run", "--disable-sync", "--allow-file-access-from-files",
+        # Pin the pixel density and renderer so display scaling and GPU
+        # antialiasing do not perturb the generated preview between runs.
+        options = ["--headless=new", "--disable-gpu", "--force-device-scale-factor=1",
+                   "--hide-scrollbars", "--no-first-run", "--disable-sync", "--allow-file-access-from-files",
                    f"--user-data-dir={scratch / 'chrome'}", "--virtual-time-budget=4000"]
         subprocess.run([chrome, *options, f"--window-size={image.width},{image.height}", f"--screenshot={png}", page.as_uri()],
                        check=True, capture_output=True, timeout=110)
