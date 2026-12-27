@@ -1,0 +1,182 @@
+namespace probes.density
+
+@derive(Copy, Show)
+priv struct BadSample {}
+
+priv struct Sample {
+    visits: u64 = 0
+    sum: u64 = 0
+    setup: u64 = 0
+    edits: u64 = 0
+    steps: u64 = 0
+    setup_bytes: u64 = 0
+    run_bytes: u64 = 0
+    run_allocs: u64 = 0
+    peak: u64 = 0
+}
+
+// Hold one in three stamps fixed. Move a two-residue window of scores.
+// The power-of-two period is coprime to the stamp stride.
+priv fn sparse(n: u64, ticks: u64, period: u64) -> Sample fails { BadSample } {
+    let sample = Sample {}
+    let bytes = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    let w = becs.World.with_limit(n.to_u32())
+    let score = w.register(.Sparse)
+    let stamp = w.register_words(.Sparse, 0)
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    for i in 0..n {
+        let .Some(e) = w.spawn() else { fail BadSample {} }
+        ids.push(e)
+        if i % period < 2 && !w.set(e, score, i + 1) { fail BadSample {} }
+        if i % 3 == 0 && !w.add(e, stamp) { fail BadSample {} }
+    }
+    let q = w.query(becs.Filter.new().with(stamp))
+    sample.setup = std.perf.now_ns() - start
+    let built = std.perf.heap_bytes()
+    let allocs = std.perf.heap_allocs()
+    for t in 0..ticks {
+        let begin = std.perf.now_ns()
+        let i = t % period
+        while i < n {
+            if !w.remove(ids[i], score) { fail BadSample {} }
+            i += period
+        }
+        i = (t + 2) % period
+        while i < n {
+            if !w.set(ids[i], score, i + 1) { fail BadSample {} }
+            i += period
+        }
+        let edited = std.perf.now_ns()
+        let sum = 0u64
+        let count = w.update_sparse(q, score, 1024) { _, mut words =>
+            for value in mut words {
+                value += t + 1
+                sum += value
+            }
+        }
+        sample.steps += std.perf.now_ns() - edited
+        sample.edits += edited - begin
+        sample.visits += count
+        sample.sum += sum
+    }
+    sample.run_allocs = std.perf.heap_allocs() - allocs
+    sample.run_bytes = std.perf.heap_bytes() - built
+    sample.setup_bytes = built - bytes
+    sample.peak = std.perf.peak_rss_bytes() ?? 0
+    for i in 0..n {
+        let residue = i % period
+        let survived = residue == ticks % period
+        let present = survived || residue == (ticks + 1) % period
+        let score_now = w.get(ids[i], score)
+        if w.has(ids[i], stamp) != (i % 3 == 0) || score_now.is_some() != present { fail BadSample {} }
+        if present {
+            let value = i + 1
+            if i % 3 == 0 {
+                value += ticks
+                if survived { value += ticks - 1 }
+            }
+            if score_now != .Some(value) { fail BadSample {} }
+        }
+    }
+    move sample
+}
+
+// Every target starts with exactly fan incoming links. One source lane
+// moves per tick. Both passes read a key through the opposite endpoint.
+priv fn links(n: u64, ticks: u64, fan: u64) -> Sample fails { BadSample } {
+    let sample = Sample {}
+    let buckets = n / fan
+    let bytes = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    let w = becs.World.with_limit((n + buckets).to_u32())
+    let key = w.register(.Table)
+    let r = w.relation(.Exclusive)
+    let .Some(layout) = w.layout([key]) else { fail BadSample {} }
+    let targets = Vec.with_capacity<becs.Entity>(buckets)
+    for j in 0..buckets {
+        let .Some(e) = w.spawn_in(layout, [j + 1]) else { fail BadSample {} }
+        targets.push(e)
+    }
+    let ids = Vec.with_capacity<becs.Entity>(n)
+    for i in 0..n {
+        let .Some(e) = w.spawn_in(layout, [i + 1]) else { fail BadSample {} }
+        ids.push(e)
+        if !w.link(e, r, targets[(i / 8 + i % 8) % buckets]) { fail BadSample {} }
+    }
+    sample.setup = std.perf.now_ns() - start
+    let built = std.perf.heap_bytes()
+    let allocs = std.perf.heap_allocs()
+    for t in 0..ticks {
+        let begin = std.perf.now_ns()
+        let i = t % 8
+        while i < n {
+            if !w.link(ids[i], r, targets[(i / 8 + i % 8 + t / 8 + 1) % buckets]) {
+                fail BadSample {}
+            }
+            i += 8
+        }
+        let edited = std.perf.now_ns()
+        let forward = 0u64
+        for k in 0..n {
+            let .Some(target) = w.target(ids[k], r) else { fail BadSample {} }
+            forward += (k + 1) * (w.get(target, key) ?? 0)
+        }
+        let reverse = 0u64
+        let count = 0u64
+        for j in 0..buckets {
+            let seen = w.each_source(r, targets[j]) { source =>
+                reverse += (j + 1) * (w.get(source, key) ?? 0)
+            }
+            if seen != fan { fail BadSample {} }
+            count += seen
+        }
+        sample.steps += std.perf.now_ns() - edited
+        sample.edits += edited - begin
+        if forward != reverse || count != n || w.pair_count() != n { fail BadSample {} }
+        sample.visits += count
+        sample.sum += reverse
+    }
+    sample.run_allocs = std.perf.heap_allocs() - allocs
+    sample.run_bytes = std.perf.heap_bytes() - built
+    sample.setup_bytes = built - bytes
+    sample.peak = std.perf.peak_rss_bytes() ?? 0
+    for i in 0..n {
+        let lane = i % 8
+        let moves = (ticks + 7 - lane) / 8
+        let expected = targets[(i / 8 + lane + moves) % buckets]
+        if w.target(ids[i], r) != .Some(expected) { fail BadSample {} }
+    }
+    move sample
+}
+
+pub fn main() fails { BadSample, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { fail BadSample {} }
+        let scale = 0u64
+        for i in 0..args[1].len() {
+            let c = args[1].byte(i)
+            if c < 48 || c > 57 { fail BadSample {} }
+            scale = scale * 10 + (c - 48).to_u64()
+            if scale > 1024 { fail BadSample {} }
+        }
+        if scale < 4 || (scale & (scale - 1)) != 0 { fail BadSample {} }
+        let s = if args[0] == "sparse" {
+            sparse(65536, 64, scale)?
+        } else if args[0] == "links" && scale >= 8 {
+            links(65536, 64, scale)?
+        } else { fail BadSample {} }
+        let line = "${s.visits} ${s.sum} ${s.setup} ${s.edits} ${s.steps} "
+        line.push("${s.setup_bytes} ${s.run_bytes} ${s.run_allocs} ${s.peak}\n")
+        std.sys.Stdio.write_out(line)?
+    }
+}
+
+test "density probe checks the two window residues and both link paths" {
+    let a = sparse(2048, 17, 16)?
+    let b = links(2048, 17, 8)?
+    let c = links(2048, 17, 128)?
+    assert a.visits != 0 && a.sum > a.visits
+    assert b.visits == 34816 && c.visits == b.visits && b.sum != c.sum
+}

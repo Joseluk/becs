@@ -54,6 +54,10 @@ jobs:
           for scene in sparse relations fragmented; do
             python3 benchmarks/workloads/run.py "$scene" 1025 145 --only becs --becs target/becs-workloads --repeat 1
           done
+          # Cross the 64-source threshold on every target, including after reuse.
+          python3 benchmarks/workloads/run.py relations 8193 145 --only becs --becs target/becs-workloads --repeat 1
+          blood build probes.density.main --release -o target/density
+          python3 benchmarks/density.py --becs target/density
       - name: Exchange native and WebAssembly checkpoints
         run: |
           if ! command -v wasm-ld >/dev/null; then

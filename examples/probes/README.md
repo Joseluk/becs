@@ -30,6 +30,51 @@ The ordered probe additionally compares the entire last vector to the
 original identity sequence. Each scenario includes the edits necessary to
 change its result or the state it reads. No pass rebuilds the query.
 
+## Density and allocation costs
+
+The [density probe](density.blood) uses one thread, 65536 entities or
+sources and 64 ticks. It varies one input at a time. Run the entire matrix
+from the repository root with Blood 0.0.23.
+
+```sh
+mkdir -p target
+blood build probes.density.main --release -o target/density
+python benchmarks/density.py --becs target/density --rounds 2
+```
+
+For `sparse`, one entity in three keeps a stamp. A sliding two-residue
+window in the score pool has period 4, 16, 64, 256 or 1024. The live score
+fraction is therefore 50% down to about 0.2%. Each tick removes the first
+residue, inserts the next and updates scores that also have a stamp.
+For `links`, every target has 8, 32, 64, 128 or 1024 incoming sources at
+the end of each tick. One eighth of the sources move to the next target.
+The two traversal directions read the opposite endpoint's key. Both
+counts and weighted sums must agree. Each executable verifies final values.
+The [runner](../../benchmarks/density.py) independently models the visit
+count and sum across all ticks and refuses an unexpected result.
+
+To compare revisions, compile the same probe against both cores. These
+commands copy only the older package from Git. Use a fresh output directory.
+On Windows append `.exe` to the executable paths.
+
+```sh
+mkdir -p target/older/examples/probes
+git archive a7a36bd pkg/becs workspace.blood | tar -xf - -C target/older
+cp examples/probes/package.blood examples/probes/density.blood target/older/examples/probes/
+(cd target/older && blood build probes.density.main --release -o ../density-before)
+python benchmarks/density.py --baseline target/density-before --becs target/density --rounds 8 --csv target/density.csv
+python benchmarks/density.py --check target/density.csv
+```
+
+Each case starts a fresh process for each build and alternates their
+order across paired rounds. Timings are milliseconds, with setup separate.
+Build and run MiB are differences in Blood's cumulative heap byte counter.
+They include buffer growth and do not estimate the live heap. The allocation
+count covers the timed ticks. Peak MiB is the process high-water resident
+set observed before final verification, including runtime and setup. The
+CSV uses zero when the host does not supply a peak. Memory use depends on
+the allocator and the observed peak can include temporary buffers.
+
 ## Large world and clear
 
 The [desktop scale probe](scale.blood) stores a million source entities,
