@@ -6,6 +6,11 @@ namespace becs
 @derive(Copy)
 priv struct Anchor {
     generation: u32 = 0
+    // Nonzero only for a single outgoing exclusive or tree relation.
+    // Store its key plus one. The count and last ID are then implicit,
+    // leaving room for a packed reverse position and the full target.
+    // chain_at returns the ordinary list view to structural operations.
+    single: u32 = 0
     chain: Chain = Chain {}
 }
 
@@ -19,7 +24,7 @@ priv fn endpoints() -> AdjacencyIndex {
     AdjacencyIndex { direct: [], spill: Map.new(), used: 0 }
 }
 
-@inline
+@inline(always)
 priv fn chain_at(index: AdjacencyIndex, e: Entity) -> Chain {
     let i = e.slot.to_u64() - 1
     let a = if i < index.direct.len() {
@@ -27,7 +32,51 @@ priv fn chain_at(index: AdjacencyIndex, e: Entity) -> Chain {
     } else {
         index.spill.get_cloned(e.slot) ?? Anchor {}
     }
-    if a.generation == e.version { a.chain } else { Chain {} }
+    if a.generation != e.version { return Chain {} }
+    if a.single != 0 { return Chain { first: a.chain.first, last: a.chain.first, count: 1 } }
+    a.chain
+}
+
+@inline(always)
+priv fn cache_target(mut index: AdjacencyIndex, source: Entity, r: Relation, target: Entity, pos: u64) {
+    let i = source.slot.to_u64() - 1
+    index.direct[i].single = (r.id + 1).to_u32()
+    index.direct[i].chain.last = (target.version.to_u64() << 32) | target.slot.to_u64()
+    index.direct[i].chain.count = if pos >= IN_BLOCK { pos } else { 1 }
+}
+
+@inline(always)
+priv fn single_target(a: Anchor) -> Entity {
+    let bits = a.chain.last
+    Entity { slot: (bits & 0xffffffff).to_u32(), version: (bits >> 32).to_u32() }
+}
+
+// Only the direct index owns a packed single link's mutable destination
+// and backlink. The edge ID, source and relation stay in the arena.
+priv const IN_ANCHOR: u64 = std.u64.MAX
+
+priv fn remember_target(mut g: Graph, pair: Pair, id: u64) {
+    let source = pair.source
+    let r = pair.relation
+    if source.slot.to_u64() > g.outgoing.direct.len() || r.kind == .Many || r.id >= std.u32.MAX.to_u64() {
+        return
+    }
+    let pos = g.edges[id - 1].prev_in
+    if pos >= IN_BLOCK {
+        g.edges[id - 1].prev_in = IN_ANCHOR
+    }
+    cache_target(mut g.outgoing, source, r, pair.target, pos)
+}
+
+@inline
+priv fn edge_at(g: Graph, id: u64) -> Edge {
+    let edge = g.edges[id - 1]
+    if edge.prev_in == IN_ANCHOR {
+        let a = g.outgoing.direct[edge.pair.source.slot.to_u64() - 1]
+        edge.prev_in = a.chain.count
+        edge.pair.target = single_target(a)
+    }
+    edge
 }
 
 priv fn grow_endpoints(mut index: AdjacencyIndex, length: u64) {

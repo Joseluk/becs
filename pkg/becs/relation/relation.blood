@@ -39,15 +39,14 @@ pub fn World.link(mut w: World, source: Entity, relation: Relation, target: Enti
     if relation.kind == .Many {
         if w.graph.many.contains(pair) { return true }
     } else {
+        if relation.kind == .Exclusive && move_single(mut w, pair) { return true }
         let current = unique_edge(w.graph, source, relation)
-        if current != 0 && w.graph.edges[current - 1].pair.target == target { return true }
+        if current != 0 && edge_at(w.graph, current).pair.target == target { return true }
         if relation.kind == .Tree && forms_cycle(w.graph, source, relation, target) { return false }
         if current != 0 {
-            if w.removals.limit != 0 {
-                let old = w.graph.edges[current - 1].pair.target
-                record_removal(mut w.removals, .Pair { source, relation, target: old })
-            }
-            retarget(mut w.graph, current, target)
+            let old = edge_at(w.graph, current)
+            if w.removals.limit != 0 { report_incident(mut w.removals, old.pair) }
+            retarget(mut w.graph, current, pair, old)
             return true
         }
     }
@@ -70,12 +69,25 @@ pub fn World.has_pair(w: World, source: Entity, relation: Relation, target: Enti
     edge_id(w.graph, Pair { source, relation, target }) != 0
 }
 
+priv fn target_from_edge(g: Graph, source: Entity, r: Relation) -> Option<Entity> {
+    let id = unique_edge(g, source, r)
+    if id == 0 { return .None }
+    .Some(edge_at(g, id).pair.target)
+}
+
 /// Read a single target for an exclusive or tree relation. Many has no unique target.
 @inline(always)
 pub fn World.target(w: World, source: Entity, relation: Relation) -> Option<Entity> {
-    let id = unique_edge(w.graph, source, relation)
-    if id == 0 { return .None }
-    .Some(w.graph.edges[id - 1].pair.target)
+    let i = source.slot.to_u64() - 1
+    if i < w.graph.outgoing.direct.len() {
+        let a = w.graph.outgoing.direct[i]
+        if a.generation != source.version { return .None }
+        if a.single != 0 {
+            if a.single.to_u64() - 1 != relation.id || !registered(w.graph, relation) { return .None }
+            return .Some(single_target(a))
+        }
+    }
+    target_from_edge(w.graph, source, relation)
 }
 
 /// Visit matching targets once each, in insertion order, without allocating a list.
@@ -83,7 +95,7 @@ pub fn World.each_target(w: World, source: Entity, relation: Relation, visit: En
     let id = chain_at(w.graph.outgoing, source).first
     let count = 0u64
     while id != 0 {
-        let edge = w.graph.edges[id - 1]
+        let edge = edge_at(w.graph, id)
         if edge.pair.relation == relation {
             visit(edge.pair.target)
             count += 1
@@ -94,16 +106,40 @@ pub fn World.each_target(w: World, source: Entity, relation: Relation, visit: En
 }
 
 /// Visit the reverse links in insertion order.
+@inline(always)
 pub fn World.each_source(w: World, relation: Relation, target: Entity, visit: Entity -> ()) -> u64 {
     let id = chain_at(w.graph.incoming, target).first
+    let page = 0u64
+    if id >= IN_BLOCK {
+        page = id - IN_BLOCK
+        id = 0
+    }
     let count = 0u64
-    while id != 0 {
-        let edge = w.graph.edges[id - 1]
-        if edge.pair.relation == relation {
-            visit(edge.pair.source)
+    while page != 0 || id != 0 {
+        let base = 0u64
+        let single = 0u64
+        let bits = 1u64
+        if page != 0 {
+            base = (page - 1) * 64
+            let block = w.graph.sources.blocks[page - 1]
+            page = block.next
+            bits = matching_sources(w.graph, base, block, relation)
+        } else {
+            single = id
+            let edge = w.graph.edges[id - 1]
+            id = edge.next_in
+            if edge.pair.relation != relation { continue }
+        }
+        while bits != 0 {
+            let source = if single != 0 {
+                w.graph.edges[single - 1].pair.source
+            } else {
+                w.graph.sources.members[base + bits.trailing_zeros()]
+            }
+            visit(source)
+            bits = bits & (bits - 1)
             count += 1
         }
-        id = edge.next_in
     }
     count
 }

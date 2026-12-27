@@ -8,7 +8,7 @@ priv enum Candidates {
     Empty
     Tables
     Pool(u64)
-    Incoming { first: u64, relation: Relation }
+    Incoming { target: Entity, relation: Relation }
 }
 
 priv fn table_rows(w: World, plan: Plan) -> u64 {
@@ -49,7 +49,7 @@ priv fn candidates(w: World, plan: Plan, rows: u64) -> Candidates {
                 let chain = chain_at(w.graph.incoming, target)
                 if chain.count == 0 { return .Empty }
                 if chain.count < best {
-                    choice = .Incoming { first: chain.first, relation }
+                    choice = .Incoming { target, relation }
                     best = chain.count
                 }
             },
@@ -97,24 +97,16 @@ priv fn count_pool(
 }
 
 priv fn count_links(
-    w: World, plan: Plan, first: u64, relation: Relation, visit: Entity -> ()
+    w: World, plan: Plan, target: Entity, relation: Relation, visit: Entity -> ()
 ) -> u64 {
-    let id = first
     let count = 0u64
-    while id != 0 {
-        let edge = w.graph.edges[id - 1]
-        id = edge.next_in
-        if edge.pair.relation != relation { continue }
-        let e = edge.pair.source
+    let _ = w.each_source(relation, target) { e =>
         let slot = w.slots[e.slot.to_u64() - 1]
-        if !includes_table(plan, slot.table) { continue }
-        if plan.filter.rows.len() > 1 {
-            if !matches_row(plan.filter, w.tables[slot.table], w.pools, w.graph, slot.row.to_u64()) {
-                continue
-            }
+        if includes_table(plan, slot.table) && (plan.filter.rows.len() == 1 ||
+            matches_row(plan.filter, w.tables[slot.table], w.pools, w.graph, slot.row.to_u64())) {
+            visit(e)
+            count += 1
         }
-        visit(e)
-        count += 1
     }
     count
 }
@@ -136,7 +128,7 @@ pub fn World.count(w: World, q: Query) -> u64 {
     match candidates(w, plan, rows) {
         .Empty => 0,
         .Pool(p) => count_pool(w, plan, w.pools[p]) { _ => () },
-        .Incoming { first, relation } => count_links(w, plan, first, relation) { _ => () },
+        .Incoming { target, relation } => count_links(w, plan, target, relation) { _ => () },
         .Tables => count_filtered_tables(w, plan),
     }
 }
@@ -165,8 +157,8 @@ pub fn World.ordered_into(w: World, q: Query, mut ids: Vec<Entity>) {
         .Pool(p) => {
             count_pool(w, plan, w.pools[p]) { e => ids.push(e) }
         },
-        .Incoming { first, relation } => {
-            count_links(w, plan, first, relation) { e => ids.push(e) }
+        .Incoming { target, relation } => {
+            count_links(w, plan, target, relation) { e => ids.push(e) }
         },
         .Tables => {
             w.each(q, std.u64.MAX) { batch =>

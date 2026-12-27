@@ -75,12 +75,35 @@ Isolated high endpoints use a map until enough slots become connected.
 Multiple-target links have a pair index. A single exclusive link is its own
 lookup, with a second index only when a source has multiple outgoing edges.
 Retargeting reuses the edge and moves it to the end of both adjacency lists.
-Removal visits only
-incident edges. Lists for different relationship kinds share an endpoint, so
-iteration checks each incident link in the requested direction. Tree validation
-may walk up to the depth of the proposed parent. Edge slots are reused and
-iteration order comes from links, independently of slot numbers or hash order.
+For a single exclusive or tree link, the direct index can hold the destination
+including its generation. Linking a second edge to that source restores the
+ordinary list representation. Removal visits only incident edges. Tree
+validation may walk up to the depth of the proposed parent.
+
+### Reading busy targets
+
+The first 63 incoming links use the fields in the edges themselves. At 64,
+the target switches to blocks of 64 source handles and edge IDs. The same
+blocks serve every key for that target. A uniform block can select or reject
+all its live rows with one key comparison. Mixed blocks check individual
+keys. A bit mask skips holes in insertion order. Traversal allocates nothing.
+
+Moving a source between two established blocks clears one bit and appends
+at the tail. It never fills an interior hole with a newer neighbor. A block
+that empties returns to a shared free list. Adjacent blocks with at most
+16 live entries each merge in order. A target that shrinks to 16 incoming
+links goes back to ordinary links. These transitions do bounded local work.
+Storage growth can still reallocate. See [the counters](memory.md) for the
+extra space used by this index.
+
+Edge slots, free blocks and the physical position of an incoming row are
+private. Both orders survive compaction and checkpoint exchange. In the
+[retargeting workload](../benchmarks/workloads/README.md#relations) the
+EnTT client instead keeps per-target vectors and repairs a displaced entry
+after swap removal. That client can change the order of surviving sources.
 
 The [tests](../pkg/becs/relation/relation_tests.blood) compare forward and
 reverse adjacency with a matrix through additions, replacements, deletions and
 recycling. A deep chain exercises cycle checks and iterative removal.
+The [source tests](../pkg/becs/relation/sources_tests.blood) cover mixed
+blocks, shrinking, final generations and a seeded retargeting model.

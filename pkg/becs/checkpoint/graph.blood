@@ -19,7 +19,7 @@ priv fn check_checkpoint_trees(g: Graph) fails { CheckpointError } {
             if color[current] == 1 { fail .Malformed }
             color[current] = 1
             path.push(current)
-            let source = g.edges[current].pair.target
+            let source = edge_at(g, current + 1).pair.target
             let id = unique_edge(g, source, relation)
             if id == 0 { break }
             current = id - 1

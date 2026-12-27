@@ -45,7 +45,7 @@ priv fn lower_bound(signature: Vec<Component>, id: u64) -> u64 {
     lo
 }
 
-@inline
+@inline(always)
 priv fn column_index(table: Table, c: Component) -> Option<u64> {
     if table.signature.is_empty() { return .None }
     if table.signature[0] == c { return .Some(0) }

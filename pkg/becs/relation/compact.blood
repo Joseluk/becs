@@ -13,6 +13,6 @@ priv fn compact_graph(mut g: Graph) {
     let rebuilt = new_graph()
     rebuilt.kinds = std.mem.replace(mut g.kinds, [])
     rebuilt.edges.reserve(g.live)
-    for id in order { insert_pair(mut rebuilt, g.edges[id - 1].pair) }
+    for id in order { insert_pair(mut rebuilt, edge_at(g, id).pair) }
     g = move rebuilt
 }

@@ -1,0 +1,241 @@
+namespace becs
+
+// A short list uses the two links on its edges. On a busy target, read
+// sources in groups of 64. One bit per row keeps insertion order through
+// arbitrary removals. A free row inside the order cannot take a new edge.
+// A Vec<Edge> cannot contain 2^63 elements on any supported host, so the
+// high bit distinguishes a row in these groups from a previous edge ID.
+priv const IN_BLOCK: u64 = 1u64 << 63
+
+@derive(Copy)
+priv struct SourceBlock {
+    prev: u64
+    next: u64 = 0
+    live: u64 = 0
+    relation: Relation
+    uniform: bool = true
+    used: u8 = 0
+}
+
+priv struct SourceBlocks {
+    blocks: Vec<SourceBlock> = []
+    ids: Vec<u64> = []
+    members: Vec<Entity> = []
+    free: u64 = 0
+    active: u64 = 0
+}
+
+priv fn open_block(mut b: SourceBlocks, prev: u64, pair: Pair) -> u64 {
+    let block = SourceBlock { prev, relation: pair.relation }
+    let id = b.free
+    if id == 0 {
+        b.blocks.push(block)
+        id = b.blocks.len()
+        b.ids.reserve(64)
+        b.members.reserve(64)
+        for _ in 0..64 {
+            b.ids.push(0)
+            b.members.push(pair.source)
+        }
+    } else {
+        b.free = b.blocks[id - 1].next
+        b.blocks[id - 1] = block
+    }
+    if prev != 0 { b.blocks[prev - 1].next = id }
+    b.active += 1
+    id
+}
+
+priv fn close_block(mut b: SourceBlocks, id: u64) {
+    let block = b.blocks[id - 1]
+    if block.prev != 0 { b.blocks[block.prev - 1].next = block.next }
+    if block.next != 0 { b.blocks[block.next - 1].prev = block.prev }
+    b.blocks[id - 1].live = 0
+    b.blocks[id - 1].used = 0
+    b.blocks[id - 1].next = b.free
+    b.free = id
+    b.active -= 1
+}
+
+@inline(always)
+priv fn write_source(mut b: SourceBlocks, row: u64, id: u64, pair: Pair) {
+    let i = row / 64
+    if b.blocks[i].relation != pair.relation { b.blocks[i].uniform = false }
+    b.blocks[i].live = b.blocks[i].live | (1u64 << (row % 64))
+    b.blocks[i].used += 1
+    b.ids[row] = id
+    b.members[row] = pair.source
+}
+
+priv fn pack_sources(mut b: SourceBlocks, mut edges: Vec<Edge>, first: u64) -> u64 {
+    let page = open_block(mut b, 0, edges[first - 1].pair)
+    let row = (page - 1) * 64
+    let id = first
+    while id != 0 {
+        write_source(mut b, row, id, edges[id - 1].pair)
+        edges[id - 1].prev_in = IN_BLOCK | row
+        row += 1
+        id = edges[id - 1].next_in
+    }
+    page
+}
+
+// Short lists store the first and last edge. Packed lists mark the first
+// block and keep the last block directly. A normal append updates only its tail.
+@inline(always)
+priv fn append_source(mut g: Graph, mut chain: Chain, id: u64, pair: Pair) {
+    chain.count += 1
+    if chain.first < IN_BLOCK {
+        g.edges[id - 1].prev_in = chain.last
+        g.edges[id - 1].next_in = 0
+        if chain.last == 0 { chain.first = id } else { g.edges[chain.last - 1].next_in = id }
+        chain.last = id
+        if chain.count == 64 {
+            let page = pack_sources(mut g.sources, mut g.edges, chain.first)
+            chain.first = IN_BLOCK | page
+            chain.last = page
+        }
+        return
+    }
+    let offset = 64 - g.sources.blocks[chain.last - 1].live.leading_zeros()
+    if offset == 64 && g.sources.blocks[chain.last - 1].used <= 16 {
+        offset = squeeze_block(mut g, chain.last) % 64
+    } else if offset == 64 {
+        chain.last = open_block(mut g.sources, chain.last, pair)
+        offset = 0
+    }
+    let row = (chain.last - 1) * 64 + offset
+    write_source(mut g.sources, row, id, pair)
+    g.edges[id - 1].prev_in = IN_BLOCK | row
+}
+
+// The live bit immediately before this position identifies the predecessor.
+// Empty blocks are unlinked immediately, so this crosses at most one boundary.
+@inline
+priv fn preceding_source(b: SourceBlocks, pos: u64) -> u64 {
+    if pos < IN_BLOCK { return pos }
+    let row = pos - IN_BLOCK
+    let group = row / 64
+    let earlier = b.blocks[group].live & ((1u64 << (row % 64)) - 1)
+    if earlier == 0 {
+        let prev = b.blocks[group].prev
+        if prev == 0 { return 0 }
+        group = prev - 1
+        earlier = b.blocks[group].live
+    }
+    b.ids[group * 64 + 63 - earlier.leading_zeros()]
+}
+
+priv fn first_source(b: SourceBlocks, first: u64) -> u64 {
+    if first < IN_BLOCK { return first }
+    let group = first - IN_BLOCK - 1
+    b.ids[group * 64 + b.blocks[group].live.trailing_zeros()]
+}
+
+priv fn following_source(b: SourceBlocks, edge: Edge) -> u64 {
+    if edge.prev_in < IN_BLOCK { return edge.next_in }
+    let row = edge.prev_in - IN_BLOCK
+    let group = row / 64
+    let bit = 1u64 << (row % 64)
+    let later = b.blocks[group].live & (std.u64.MAX ^ (bit | (bit - 1)))
+    if later == 0 {
+        let next = b.blocks[group].next
+        if next == 0 { return 0 }
+        group = next - 1
+        later = b.blocks[group].live
+    }
+    b.ids[group * 64 + later.trailing_zeros()]
+}
+
+@inline(always)
+priv fn detach_source(mut g: Graph, edge: Edge) {
+    if edge.prev_in < IN_BLOCK {
+        detach(mut g.incoming, mut g.edges, edge.pair.target, edge.prev_in, edge.next_in, true)
+        return
+    }
+    let row = edge.prev_in - IN_BLOCK
+    let i = row / 64
+    let target = edge.pair.target
+    g.sources.blocks[i].live = g.sources.blocks[i].live ^ (1u64 << (row % 64))
+    g.sources.blocks[i].used -= 1
+    let remaining = g.sources.blocks[i].used
+    let direct = target.slot.to_u64() - 1
+    if remaining != 0 && remaining != 16 && direct < g.incoming.direct.len() {
+        g.incoming.direct[direct].chain.count -= 1
+        return
+    }
+    let chain = chain_at(g.incoming, target)
+    chain.count -= 1
+    if remaining == 0 {
+        let block = g.sources.blocks[i]
+        close_block(mut g.sources, i + 1)
+        if block.prev == 0 { chain.first = IN_BLOCK | block.next }
+        if block.next == 0 { chain.last = block.prev }
+    } else if chain.count == 16 {
+        unpack_sources(mut g, mut chain)
+    } else if remaining == 16 {
+        merge_sources(mut g, mut chain, i + 1)
+    }
+    put_chain(mut g.incoming, target, chain)
+}
+
+@inline
+priv fn matching_sources(g: Graph, base: u64, block: SourceBlock, r: Relation) -> u64 {
+    if block.uniform { return if block.relation == r { block.live } else { 0 } }
+    let bits = block.live
+    let matches = 0u64
+    while bits != 0 {
+        let i = bits.trailing_zeros()
+        bits = bits & (bits - 1)
+        if g.edges[g.sources.ids[base + i] - 1].pair.relation == r {
+            matches = matches | (1u64 << i)
+        }
+    }
+    matches
+}
+
+// Called only after both generations and the exclusive key have been
+// validated. A false result leaves both indexes and the event log unchanged.
+@inline(always)
+priv fn move_single(mut w: World, pair: Pair) -> bool {
+    let index = pair.source.slot.to_u64() - 1
+    if index >= w.graph.outgoing.direct.len() { return false }
+    let a = w.graph.outgoing.direct[index]
+    if a.single == 0 || a.single.to_u64() - 1 != pair.relation.id || a.chain.count < IN_BLOCK {
+        return false
+    }
+    let previous = single_target(a)
+    if previous == pair.target { return true }
+    if !move_between_blocks(mut w.graph, a, pair, previous) { return false }
+    if w.removals.limit != 0 {
+        report_incident(mut w.removals, Pair {
+            source: pair.source, relation: pair.relation, target: previous
+        })
+    }
+    true
+}
+
+// Two established blocks can exchange a single outgoing edge without
+// growing an index, releasing a block or looking up the edge again.
+@inline(always)
+priv fn move_between_blocks(mut g: Graph, a: Anchor, pair: Pair, previous: Entity) -> bool {
+    let from = previous.slot.to_u64() - 1
+    let to = pair.target.slot.to_u64() - 1
+    if from >= g.incoming.direct.len() || to >= g.incoming.direct.len() { return false }
+    let dest = g.incoming.direct[to].chain
+    if dest.first < IN_BLOCK { return false }
+    let row = a.chain.count - IN_BLOCK
+    let block = row / 64
+    let live = g.sources.blocks[block].live ^ (1u64 << (row % 64))
+    let free = g.sources.blocks[dest.last - 1].live.leading_zeros()
+    if free == 0 || live == 0 || g.sources.blocks[block].used == 17 { return false }
+    let next = dest.last * 64 - free
+    g.sources.blocks[block].live = live
+    g.sources.blocks[block].used -= 1
+    g.incoming.direct[from].chain.count -= 1
+    g.incoming.direct[to].chain.count += 1
+    write_source(mut g.sources, next, a.chain.first, pair)
+    let pos = IN_BLOCK | next
+    cache_target(mut g.outgoing, pair.source, pair.relation, pair.target, pos)
+    true
+}

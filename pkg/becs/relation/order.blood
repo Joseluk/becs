@@ -5,8 +5,9 @@ namespace becs
 // This is shared by graph repacking and portable checkpoints.
 priv fn make_ready(mut ready: Vec<u64>, mut seen: Set<u64>, g: Graph, id: u64) {
     if id == 0 { return }
-    let edge = g.edges[id - 1]
-    if edge.prev_in == 0 || edge.prev_out == 0 || edge.prev_in == edge.prev_out || !seen.insert(id) {
+    let edge = edge_at(g, id)
+    let prev = preceding_source(g.sources, edge.prev_in)
+    if prev == 0 || edge.prev_out == 0 || prev == edge.prev_out || !seen.insert(id) {
         ready.push(id)
     }
 }
@@ -16,11 +17,11 @@ priv fn edge_order(g: Graph) -> Vec<u64> {
     if g.live == 0 { return move ready }
     for a in g.outgoing.direct {
         let id = a.chain.first
-        if id != 0 && g.edges[id - 1].prev_in == 0 { ready.push(id) }
+        if id != 0 && preceding_source(g.sources, edge_at(g, id).prev_in) == 0 { ready.push(id) }
     }
     for a in g.outgoing.spill.values_view() {
         let id = a.chain.first
-        if g.edges[id - 1].prev_in == 0 { ready.push(id) }
+        if preceding_source(g.sources, edge_at(g, id).prev_in) == 0 { ready.push(id) }
     }
     ready.sort_unstable_by { a, b =>
         g.edges[a - 1].pair.source.slot.cmp(g.edges[b - 1].pair.source.slot)
@@ -28,9 +29,10 @@ priv fn edge_order(g: Graph) -> Vec<u64> {
     let seen = Set.new<u64>()
     let i = 0u64
     while i < ready.len() {
-        let e = g.edges[ready[i] - 1]
+        let e = edge_at(g, ready[i])
         make_ready(mut ready, mut seen, g, e.next_out)
-        if e.next_in != e.next_out { make_ready(mut ready, mut seen, g, e.next_in) }
+        let next = following_source(g.sources, e)
+        if next != e.next_out { make_ready(mut ready, mut seen, g, next) }
         i += 1
     }
     move ready

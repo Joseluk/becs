@@ -1,0 +1,285 @@
+namespace becs
+
+@budget(max_heap_allocs: 0)
+priv fn verify_sources(w: World, r: Relation, target: Entity, expected: Vec<Entity>) {
+    let i = 0u64
+    let n = w.each_source(r, target) { e =>
+        assert i < expected.len() && e == expected[i]
+        i += 1
+    }
+    assert i == n && n == expected.len()
+}
+
+test "busy targets keep source order across holes, reuse and mixed keys" {
+    let w = World.new()
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let follows = w.relation(.Exclusive)
+    let other = w.relation(.Many)
+    let tag = w.register_words(.Table, 0)
+    let q = w.query(Filter.new().pair(follows, a).with(tag))
+    let ids = Vec.with_capacity<Entity>(321)
+    for i in 0u64..321 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if i % 2 == 0 { assert w.add(e, tag) }
+        assert w.link(e, follows, a)
+        if i == 62 || i == 63 || i == 64 { verify_sources(w, follows, a, ids) }
+    }
+    let before = w.snapshot()
+    let survivors = Vec.new<Entity>()
+    let moved = Vec.new<Entity>()
+    let tagged = Vec.new<Entity>()
+    for i in 0..ids.len() {
+        let e = ids[i]
+        if i == 0 || (i >= 64 && i < 128) || i % 7 == 4 || i >= 255 {
+            assert w.link(e, follows, b)
+            moved.push(e)
+        } else {
+            assert w.link(e, follows, a)
+            survivors.push(e)
+            if i % 2 == 0 { tagged.push(e) }
+        }
+    }
+    verify_sources(w, follows, a, survivors)
+    verify_sources(w, follows, b, moved)
+    assert w.count(q) == tagged.len() && w.ordered(q) == tagged
+    let reverse = Vec.new<Entity>()
+    let end = moved.len()
+    while end != 0 {
+        end -= 1
+        let e = moved[end]
+        assert w.link(e, follows, a)
+        survivors.push(e)
+        assert w.link(e, other, a)
+        reverse.push(e)
+    }
+    assert w.in_degree(b) == 0 && w.in_degree(a) == survivors.len() + reverse.len()
+    verify_sources(w, follows, a, survivors)
+    verify_sources(w, other, a, reverse)
+    let image = w.checkpoint(31, CheckpointLimits {})?
+    let restored = World.from_checkpoint(image, 31, CheckpointLimits {})?
+    w.compact()
+    assert w.checkpoint(31, CheckpointLimits {})? == image
+    verify_sources(w, follows, a, survivors)
+    verify_sources(restored, follows, a, survivors)
+    verify_sources(restored, other, a, reverse)
+    let old = before.into_world()
+    verify_sources(old, follows, a, ids)
+    assert w.despawn(a) && w.pair_count() == 0
+    let fresh = spawn_one(mut w)
+    assert fresh.index() == a.index() && fresh != a
+    for e in ids { assert w.link(e, follows, fresh) }
+    assert w.each_source(follows, a) { _ => assert false } == 0
+    verify_sources(w, follows, fresh, ids)
+    w.clear()
+    assert w.pair_count() == 0 && w.in_degree(fresh) == 0
+    let next = spawn_one(mut w)
+    let children = Vec.new<Entity>()
+    for _ in 0..130 {
+        let e = spawn_one(mut w)
+        children.push(e)
+        assert w.link(e, follows, next)
+    }
+    verify_sources(w, follows, next, children)
+    assert w.each_source(follows, fresh) { _ => assert false } == 0
+}
+
+test "despawn of a busy target reports live sources once and in insertion order" {
+    let w = World.new()
+    let target = spawn_one(mut w)
+    let key = w.relation(.Many)
+    let sources = Vec.new<Entity>()
+    for i in 0u64..257 {
+        let e = spawn_one(mut w)
+        assert w.link(e, key, target)
+        if i % 3 != 0 { sources.push(e) }
+        if i == 80 { assert w.link(target, key, target) }
+    }
+    let drop = Vec.new<Entity>()
+    let _ = w.each_source(key, target) { source =>
+        if source != target && !sources.contains(source) { drop.push(source) }
+    }
+    for source in drop { assert w.despawn(source) }
+    let .Some(cursor) = w.track_removals_with((sources.len() + 2).to_u32(), .IncidentPairs) else {
+        assert false
+        return
+    }
+    assert w.despawn(target)
+    let events = read_events(w, cursor)
+    assert events.len() == sources.len() + 2
+    assert events[0] == .Pair { source: target, relation: key, target }
+    for i in 0..sources.len() {
+        assert events[i + 1] == .Pair { source: sources[i], relation: key, target }
+        assert w.alive(sources[i]) && w.out_degree(sources[i]) == 0
+    }
+    assert events[events.len() - 1] == .Despawn(target) && w.pair_count() == 0
+}
+
+test "sparse source blocks merge, shrink to links and return to the free list" {
+    let w = World.new()
+    let r = w.relation(.Exclusive)
+    let root = spawn_one(mut w)
+    let ids = Vec.new<Entity>()
+    let active = Vec.new<Entity>()
+    for i in 0u64..192 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.link(e, r, root)
+        if i % 64 >= 48 { active.push(e) }
+    }
+    assert w.stats().source_blocks == 3 && w.stats().source_block_slots == 3
+    for i in 0..ids.len() {
+        if i % 64 < 48 { assert w.unlink(ids[i], r, root) }
+    }
+    assert w.stats().source_blocks == 2
+    verify_sources(w, r, root, active)
+    // The highest row of the last block is occupied. Squeeze before growing.
+    assert w.link(ids[0], r, root)
+    active.push(ids[0])
+    assert w.stats().source_blocks == 2
+    verify_sources(w, r, root, active)
+    let tail = Vec.new<Entity>()
+    for i in 0..active.len() {
+        if i < 33 {
+            assert w.unlink(active[i], r, root)
+        } else {
+            tail.push(active[i])
+        }
+    }
+    assert w.in_degree(root) == 16 && w.stats().source_blocks == 0
+    assert w.stats().source_block_slots == 3
+    verify_sources(w, r, root, tail)
+    for e in ids {
+        if !w.has_pair(e, r, root) {
+            assert w.link(e, r, root)
+            tail.push(e)
+        }
+    }
+    verify_sources(w, r, root, tail)
+    assert w.stats().source_blocks == 3 && w.stats().source_block_slots == 3
+    assert w.despawn(root)
+    assert w.stats().source_blocks == 0 && w.stats().source_block_slots == 3
+    w.trim_empty()
+    assert w.stats().source_block_slots == 0
+}
+
+test "direct targets retain the last generation and report only actual replacements" {
+    let w = World.new()
+    let r = w.relation(.Exclusive)
+    let many = w.relation(.Many)
+    let foreign = World.new()
+    let wrong = foreign.relation(.Tree)
+    let stale = spawn_one(mut w)
+    w.slots[0].generation = std.u32.MAX - 1
+    assert w.despawn(Entity { slot: stale.index(), version: std.u32.MAX - 1 })
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    assert a.generation() == std.u32.MAX
+    for _ in 0..96 {
+        let x = spawn_one(mut w)
+        let y = spawn_one(mut w)
+        assert w.link(x, r, a) && w.link(y, r, b)
+    }
+    let e = spawn_one(mut w)
+    assert w.link(e, r, a) && w.target(e, r) == .Some(a)
+    let .Some(at) = w.track_removals_with(4, .IncidentPairs) else {
+        assert false
+        return
+    }
+    assert w.target(e, wrong).is_none() && !w.link(e, wrong, b)
+    assert !w.link(e, r, stale) && w.link(e, r, a)
+    assert w.link(e, r, b) && w.target(e, r) == .Some(b)
+    assert w.link(e, r, b) && w.link(e, r, a)
+    assert w.target(e, r) == .Some(a) && w.has_pair(e, r, a)
+    assert w.link(e, many, b) && w.out_degree(e) == 2 && w.has_pair(e, r, a)
+    assert w.unlink(e, many, b) && w.link(e, r, b)
+    let events = read_events(w, at)
+    assert events.len() == 4
+    assert events[0] == .Pair { source: e, relation: r, target: a }
+    assert events[1] == .Pair { source: e, relation: r, target: b }
+    assert events[2] == .Pair { source: e, relation: many, target: b }
+    assert events[3] == events[0]
+    assert w.despawn(a) && !w.alive(a)
+    assert w.target(e, r) == .Some(b)
+    assert w.despawn(e)
+    let fresh = spawn_one(mut w)
+    assert fresh.index() == e.index() && w.link(fresh, r, b)
+    assert w.target(e, r).is_none() && w.target(fresh, r) == .Some(b)
+}
+
+test "packed retargeting agrees with a source model through promotions and recycling" (seed: u64) {
+    let w = World.new()
+    let r = w.relation(.Exclusive)
+    let flag = w.relation(.Many)
+    let targets = Vec.new<Entity>()
+    for _ in 0..3 { targets.push(spawn_one(mut w)) }
+    let ids = Vec.with_capacity<Entity>(512)
+    let where_to = Vec.new<u64>()
+    let stamp = Vec.new<u64>()
+    for i in 0u64..512 {
+        ids.push(spawn_one(mut w))
+        where_to.push(i % 4)
+        stamp.push(i + 1)
+    }
+    // Both direct and isolated targets can become busy.
+    targets.push(spawn_one(mut w))
+    for i in 0..ids.len() { assert w.link(ids[i], r, targets[where_to[i]]) }
+    let state = seed
+    for turn in 1u64..=2048 {
+        let i = draw(mut state, ids.len())
+        let target = draw(mut state, targets.len())
+        let e = ids[i]
+        let op = draw(mut state, 16)
+        if op == 0 {
+            assert w.despawn(e)
+            ids[i] = spawn_one(mut w)
+            assert w.target(e, r).is_none() && !w.link(e, r, targets[target])
+            where_to[i] = targets.len()
+        } else if op == 1 {
+            assert w.unlink(e, r, targets[target]) == (where_to[i] == target)
+            if where_to[i] == target { where_to[i] = targets.len() }
+        } else if op == 2 {
+            if w.has_pair(e, flag, targets[1]) {
+                assert w.unlink(e, flag, targets[1])
+            } else {
+                assert w.link(e, flag, targets[1])
+            }
+        } else {
+            assert w.link(e, r, targets[target])
+            if where_to[i] != target {
+                where_to[i] = target
+                stamp[i] = turn + 512
+            }
+        }
+        if turn % 256 != 0 { continue }
+        for j in 0..targets.len() {
+            let last = 0u64
+            let count = w.each_source(r, targets[j]) { source =>
+                let at = source.index().to_u64() - 4
+                assert source == ids[at] && where_to[at] == j
+                assert stamp[at] > last
+                last = stamp[at]
+            }
+            let expected = 0u64
+            for k in 0..ids.len() {
+                if where_to[k] == j { expected += 1 }
+                assert w.has_pair(ids[k], r, targets[j]) == (where_to[k] == j)
+            }
+            assert count == expected
+        }
+        for k in 0..ids.len() {
+            let expected = targets.get_cloned(where_to[k])
+            assert w.target(ids[k], r) == expected
+            let n = w.each_target(ids[k], r) { t => assert expected == .Some(t) }
+            assert n == if expected.is_some() { 1 } else { 0 }
+        }
+        let image = w.checkpoint(18, CheckpointLimits {})?
+        let restored = World.from_checkpoint(image, 18, CheckpointLimits {})?
+        assert restored.checkpoint(18, CheckpointLimits {})? == image
+        if turn == 1024 {
+            w.compact()
+            assert w.checkpoint(18, CheckpointLimits {})? == image
+        }
+    }
+}

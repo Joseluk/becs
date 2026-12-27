@@ -125,7 +125,7 @@ pub fn World.checkpoint_into(
     }
     write_checkpoint_sparse(mut out, w)?
     for id in checkpoint_edges(w)? {
-        let pair = w.graph.edges[id - 1].pair
+        let pair = edge_at(w.graph, id).pair
         out.push_u32_le(pair.source.index())
         out.push_u32_le(pair.relation.id.to_u32())
         out.push_u32_le(pair.target.index())

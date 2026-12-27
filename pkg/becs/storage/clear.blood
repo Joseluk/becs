@@ -40,6 +40,11 @@ priv fn clear_storage(mut w: World) {
         w.graph.many.clear()
         w.graph.exclusive.clear()
         w.graph.edges.clear()
+        w.graph.sources.blocks.clear()
+        w.graph.sources.members.clear()
+        w.graph.sources.ids.clear()
+        w.graph.sources.free = 0
+        w.graph.sources.active = 0
         w.graph.free = 0
         w.graph.live = 0
     }

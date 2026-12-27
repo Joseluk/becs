@@ -28,6 +28,8 @@ priv struct Edge {
     pair: Pair
     prev_out: u64
     next_out: u64 = 0
+    // Previous edge, tagged source row or IN_ANCHOR. Use edge_at to
+    // resolve both the current target and the row before inspecting them.
     prev_in: u64
     next_in: u64 = 0
 }
@@ -36,6 +38,7 @@ priv struct Graph {
     kinds: Vec<RelationKind>
     outgoing: AdjacencyIndex
     incoming: AdjacencyIndex
+    sources: SourceBlocks = SourceBlocks {}
     many: Map<Pair, u64>
     exclusive: Map<Subject, u64>
     edges: Vec<Edge>
@@ -50,6 +53,7 @@ priv fn new_graph() -> Graph {
     }
 }
 
+@inline(always)
 priv fn registered(g: Graph, r: Relation) -> bool {
     r.id < g.kinds.len() && g.kinds[r.id] == r.kind
 }
@@ -74,7 +78,7 @@ priv fn unique_edge(g: Graph, source: Entity, r: Relation) -> u64 {
 priv fn edge_id(g: Graph, pair: Pair) -> u64 {
     if pair.relation.kind == .Many { return g.many.get_cloned(pair) ?? 0 }
     let id = unique_edge(g, pair.source, pair.relation)
-    if id != 0 && g.edges[id - 1].pair.target == pair.target { return id }
+    if id != 0 && edge_at(g, id).pair.target == pair.target { return id }
     0
 }
 
@@ -91,7 +95,10 @@ priv fn insert_pair(mut g: Graph, pair: Pair) {
         g.edges[id - 1] = edge
     }
     if outgoing.count == 1 {
-        let old = g.edges[outgoing.first - 1].pair
+        // Materialize the old edge before the anchor becomes a list.
+        let restored = edge_at(g, outgoing.first)
+        g.edges[outgoing.first - 1] = restored
+        let old = restored.pair
         if old.relation.kind != .Many { g.exclusive.insert(subject(old), outgoing.first) }
     }
     if pair.relation.kind == .Many {
@@ -104,16 +111,11 @@ priv fn insert_pair(mut g: Graph, pair: Pair) {
     } else {
         g.edges[outgoing.last - 1].next_out = id
     }
-    if incoming.last == 0 {
-        incoming.first = id
-    } else {
-        g.edges[incoming.last - 1].next_in = id
-    }
+    append_source(mut g, mut incoming, id, pair)
     outgoing.last = id
-    incoming.last = id
     outgoing.count += 1
-    incoming.count += 1
     put_chain(mut g.outgoing, pair.source, outgoing)
+    if outgoing.count == 1 { remember_target(mut g, pair, id) }
     put_chain(mut g.incoming, pair.target, incoming)
     g.live += 1
 }
@@ -140,22 +142,17 @@ priv fn detach(
 
 // Reuse the exclusive edge and its subject index. Move it to the tail in
 // both directions, exactly as if unlinked and reinserted.
-priv fn retarget(mut g: Graph, id: u64, target: Entity) {
-    let old = g.edges[id - 1]
-    detach(mut g.incoming, mut g.edges, old.pair.target, old.prev_in, old.next_in, true)
+priv fn retarget(mut g: Graph, id: u64, pair: Pair, old: Edge) {
+    let target = pair.target
+    detach_source(mut g, old)
     let incoming = chain_at(g.incoming, target)
-    if incoming.last == 0 {
-        incoming.first = id
-    } else {
-        g.edges[incoming.last - 1].next_in = id
-    }
     g.edges[id - 1].pair.target = target
-    g.edges[id - 1].prev_in = incoming.last
-    g.edges[id - 1].next_in = 0
-    incoming.last = id
-    incoming.count += 1
+    append_source(mut g, mut incoming, id, pair)
     put_chain(mut g.incoming, target, incoming)
-    if old.next_out == 0 { return }
+    if old.next_out == 0 {
+        if old.prev_out == 0 { remember_target(mut g, pair, id) }
+        return
+    }
     let source = old.pair.source
     let outgoing = chain_at(g.outgoing, source)
     if old.prev_out == 0 {
@@ -172,7 +169,7 @@ priv fn retarget(mut g: Graph, id: u64, target: Entity) {
 }
 
 priv fn drop_edge(mut g: Graph, id: u64) {
-    let edge = g.edges[id - 1]
+    let edge = edge_at(g, id)
     let pair = edge.pair
     let degree = chain_at(g.outgoing, pair.source).count
     if pair.relation.kind == .Many {
@@ -186,7 +183,7 @@ priv fn drop_edge(mut g: Graph, id: u64) {
         if other.relation.kind != .Many { g.exclusive.remove(subject(other)) }
     }
     detach(mut g.outgoing, mut g.edges, pair.source, edge.prev_out, edge.next_out, false)
-    detach(mut g.incoming, mut g.edges, pair.target, edge.prev_in, edge.next_in, true)
+    detach_source(mut g, edge)
     g.edges[id - 1].next_out = g.free
     g.free = id
     g.live -= 1
@@ -203,14 +200,15 @@ priv fn detach_entity(mut g: Graph, e: Entity, mut log: RemovalLog) {
     let id = chain_at(g.outgoing, e).first
     while id != 0 {
         let next = g.edges[id - 1].next_out
-        if detailed { report_incident(mut log, g.edges[id - 1].pair) }
+        if detailed { report_incident(mut log, edge_at(g, id).pair) }
         drop_edge(mut g, id)
         id = next
     }
-    id = chain_at(g.incoming, e).first
+    id = first_source(g.sources, chain_at(g.incoming, e).first)
     while id != 0 {
-        let next = g.edges[id - 1].next_in
-        if detailed { report_incident(mut log, g.edges[id - 1].pair) }
+        let edge = edge_at(g, id)
+        let next = following_source(g.sources, edge)
+        if detailed { report_incident(mut log, edge.pair) }
         drop_edge(mut g, id)
         id = next
     }
@@ -223,7 +221,7 @@ priv fn forms_cycle(g: Graph, source: Entity, relation: Relation, target: Entity
     while true {
         let id = unique_edge(g, current, relation)
         if id == 0 { return false }
-        current = g.edges[id - 1].pair.target
+        current = edge_at(g, id).pair.target
         if current == source { return true }
     }
     false

@@ -24,6 +24,17 @@ per member. Compaction moves small sets back into their slot when possible.
 This only changes the index representation. Packed order and checkpoint
 bytes stay the same.
 
+`stats().source_blocks` counts active [reverse adjacency blocks](relations.md#reading-busy-targets).
+`source_block_slots` includes blocks on the free list. Each slot has 64
+eight-byte entity handles, 64 eight-byte edge IDs and a small header. The
+counts exclude spare vector capacity. A target with only a few incoming
+edges needs no block. A busy target may retain gaps to preserve insertion
+order. Empty blocks are reusable across targets. Bulk clearing a world
+with live edges resets both counts while retaining buffers for refill. With incident-pair logging
+enabled, clear detaches each edge and retains the free list. Call
+`trim_empty()` to release the buffers of an empty graph or `compact()` to
+rebuild a live graph.
+
 Compaction is synchronous and may temporarily hold old and new storage. Graph
 compaction uses the same canonical edge order as portable checkpoints. The
 time depends on the historical high-water mark of the direct adjacency index

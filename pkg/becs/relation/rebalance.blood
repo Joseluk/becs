@@ -1,0 +1,73 @@
+namespace becs
+
+// Copy active rows in insertion order. A block can move down within itself
+// because each destination is at or before the next unread position.
+priv fn slide_sources(mut g: Graph, base: u64, bits: u64, start: u64) -> u64 {
+    let live = bits
+    let row = start
+    while live != 0 {
+        let id = g.sources.ids[base + live.trailing_zeros()]
+        live = live & (live - 1)
+        let pair = g.edges[id - 1].pair
+        write_source(mut g.sources, row, id, pair)
+        if g.edges[id - 1].prev_in == IN_ANCHOR {
+            g.outgoing.direct[pair.source.slot.to_u64() - 1].chain.count = IN_BLOCK | row
+        } else {
+            g.edges[id - 1].prev_in = IN_BLOCK | row
+        }
+        row += 1
+    }
+    row
+}
+
+priv fn squeeze_block(mut g: Graph, id: u64) -> u64 {
+    let base = (id - 1) * 64
+    let bits = g.sources.blocks[id - 1].live
+    g.sources.blocks[id - 1].live = 0
+    g.sources.blocks[id - 1].used = 0
+    slide_sources(mut g, base, bits, base)
+}
+
+// Keep two neighboring blocks from both being quarter-full or smaller.
+// Only the block crossing the threshold can create such a pair. The merge
+// moves at most 32 entries and leaves room for at least 32 more appends.
+priv fn merge_sources(mut g: Graph, mut chain: Chain, id: u64) {
+    let block = g.sources.blocks[id - 1]
+    let left = id
+    let right = block.next
+    if block.prev != 0 && g.sources.blocks[block.prev - 1].used <= 16 {
+        left = block.prev
+        right = id
+    } else if right == 0 || g.sources.blocks[right - 1].used > 16 {
+        return
+    }
+    let end = squeeze_block(mut g, left)
+    let bits = g.sources.blocks[right - 1].live
+    let _ = slide_sources(mut g, (right - 1) * 64, bits, end)
+    if chain.last == right { chain.last = left }
+    close_block(mut g.sources, right)
+}
+
+// The last 16 entries fit in one block. Put the ordinary links back so a
+// sequence of different busy targets cannot retain one block per survivor.
+priv fn unpack_sources(mut g: Graph, mut chain: Chain) {
+    let page = chain.last
+    let base = (page - 1) * 64
+    let bits = g.sources.blocks[page - 1].live
+    let prev = 0u64
+    while bits != 0 {
+        let id = g.sources.ids[base + bits.trailing_zeros()]
+        bits = bits & (bits - 1)
+        if g.edges[id - 1].prev_in == IN_ANCHOR {
+            let source = g.edges[id - 1].pair.source.slot.to_u64() - 1
+            g.edges[id - 1].pair.target = single_target(g.outgoing.direct[source])
+            g.outgoing.direct[source].chain.count = 1
+        }
+        g.edges[id - 1].prev_in = prev
+        if prev == 0 { chain.first = id } else { g.edges[prev - 1].next_in = id }
+        prev = id
+    }
+    chain.last = prev
+    g.edges[prev - 1].next_in = 0
+    close_block(mut g.sources, page)
+}

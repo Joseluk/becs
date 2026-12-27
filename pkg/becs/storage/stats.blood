@@ -32,6 +32,8 @@ pub struct WorldStats {
     pub spare_pages: u64 = 0
     pub pairs: u64
     pub edge_slots: u64
+    pub source_blocks: u64 = 0
+    pub source_block_slots: u64 = 0
     pub queries: u64
     pub removal_events: u64
     pub removal_limit: u64
@@ -53,6 +55,7 @@ pub fn World.stats(w: World) -> WorldStats {
         live: w.count, issued: w.slots.len(), retired: w.retired, components: w.components.len()
         tables: w.tables.len(), pools: w.pools.len(), queries: w.queries.len()
         pairs: w.pair_count(), edge_slots: w.graph.edges.len()
+        source_blocks: w.graph.sources.active, source_block_slots: w.graph.sources.blocks.len()
         removal_events: w.removals.items.len(), removal_limit: w.removals.limit
         dense: ColumnStats {}, sparse: ColumnStats {}
     }
