@@ -32,8 +32,11 @@ pub fn World.register_words(mut w: World, storage: Storage, width: u16) -> Compo
     c
 }
 
+@inline(always)
 priv fn known(w: World, c: Component) -> bool {
-    c.id < w.components.len() && w.components[c.id] == c
+    if c.id >= w.components.len() { return false }
+    let entry = w.components[c.id]
+    entry.id == c.id && entry.pool == c.pool && entry.words == c.words
 }
 
 /// A cursor for added and changed filters. Set and batch writes count even on equal values.
@@ -100,6 +103,7 @@ priv fn erase_words(mut col: Column, row: u64, last: u64) {
 }
 
 /// Set or replace a scalar. A stale entity, unknown key or wrong width changes nothing.
+@inline(always)
 pub fn World.set(mut w: World, e: Entity, c: Component, value: u64) -> bool {
     let words: [u64; 1] = [value]
     w.set_words(e, c, words)
@@ -113,22 +117,29 @@ pub fn World.add(mut w: World, e: Entity, tag: Component) -> bool {
     w.set_words(e, tag, empty)
 }
 
+// Keep migration and column lookup out of the common sparse write path.
+priv fn set_table(mut w: World, e: Entity, c: Component, words: [u64], version: u64) {
+    let slot = w.slots[e.slot.to_u64() - 1]
+    if column_index(w.tables[slot.table], c) is .Some(i) {
+        replace_words(mut w.tables[slot.table].columns[i], slot.row.to_u64(), words, version)
+    } else {
+        migrate(mut w, e, c, words, version)
+    }
+}
+
+@inline(always)
 pub fn World.set_words(mut w: World, e: Entity, c: Component, words: [u64]) -> bool {
     if !w.alive(e) || !known(w, c) || words.len() != c.width() { return false }
     let version = next_change(mut w)
     if c.pool != 0 {
         set_sparse(mut w, e, c.pool, words, version)
     } else {
-        let slot = w.slots[e.slot.to_u64() - 1]
-        if column_index(w.tables[slot.table], c) is .Some(i) {
-            replace_words(mut w.tables[slot.table].columns[i], slot.row.to_u64(), words, version)
-        } else {
-            migrate(mut w, e, c, words, version)
-        }
+        set_table(mut w, e, c, words, version)
     }
     true
 }
 
+@inline(always)
 pub fn World.remove(mut w: World, e: Entity, c: Component) -> bool {
     if !w.alive(e) || !known(w, c) { return false }
     if c.pool != 0 {

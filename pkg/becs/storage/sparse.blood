@@ -39,7 +39,7 @@ priv fn has_page(pool: Sparse, number: u64) -> bool {
     pool.far.contains(number)
 }
 
-@inline
+@inline(always)
 priv fn sparse_entry(pool: Sparse, slot: u32) -> u32 {
     let index = slot.to_u64() - 1
     let number = index / PAGE_SIZE
@@ -52,7 +52,7 @@ priv fn sparse_entry(pool: Sparse, slot: u32) -> u32 {
     page.entries[index % PAGE_SIZE]
 }
 
-@inline
+@inline(always)
 priv fn sparse_row(pool: Sparse, e: Entity) -> Option<u64> {
     let entry = sparse_entry(pool, e.slot)
     if entry == 0 { return .None }
@@ -171,7 +171,7 @@ priv fn set_sparse(mut w: World, e: Entity, pool: u64, words: [u64], version: u6
     let p = pool - 1
     let index = e.slot.to_u64() - 1
     let state = w.slots[index].sparse
-    if state >= LINKED || inline_has(state, pool) {
+    if state != 0 && (state >= LINKED || inline_has(state, pool)) {
         if sparse_row(w.pools[p], e) is .Some(row) {
             replace_words(mut w.pools[p].column, row, words, version)
             return

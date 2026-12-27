@@ -31,6 +31,12 @@ pub fn illegal(mut w: becs.World, q: becs.Query, key: becs.Component) {
     let _ = w.update_sparse(q, key, 32) { ids, mut _ => let _ = w.remove(ids[0], key) }
 }
 """,
+    "overwrite_from_live_record": """
+pub fn illegal(mut w: becs.World, e: becs.Entity, key: becs.Component) {
+    let .Some(words) = w.get_words(e, key) else { return }
+    let _ = w.set_words(e, key, words)
+}
+""",
     "private_slot": """
 pub fn illegal(e: becs.Entity) -> u32 { e.slot }
 """,
@@ -114,6 +120,7 @@ EXPECTED = {
     "edit_while_visiting_sources": "call_aliases",
     "sparse_batch_escape": "view_escapes",
     "edit_during_sparse_update": "call_aliases",
+    "overwrite_from_live_record": "call_aliases",
     "private_slot": "sealed_field_read",
     "private_fields": "privacy_violation",
     "record_after_delete": "live_view",
