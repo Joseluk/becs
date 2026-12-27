@@ -55,13 +55,14 @@ def summary(values):
     return f"{median(values):.3f} [{min(values):.3f}, {max(values):.3f}]"
 
 
-def read_clients(folder, name, n, ticks):
+def read_clients(folder, name, n, ticks, programs=CLIENTS):
     moving = name.startswith("movement-")
     columns = MOVEMENT_COLUMNS if moving else WORKLOAD_COLUMNS
     rows = read(folder / f"{name}.csv", columns)
-    rounds = check_order(rows, CLIENTS, 0 if moving else 1, name)
+    rotate = 0 if moving and programs == CLIENTS else 1
+    rounds = check_order(rows, programs, rotate, name)
     expected = movement(n, ticks) if moving else workload(name, n, ticks).summary()
-    results = {client: [] for client in CLIENTS}
+    results = {client: [] for client in programs}
     for i, row in enumerate(rows):
         if moving:
             got = tuple(int(row[key]) for key in columns[2:8])
@@ -85,13 +86,13 @@ def clients(folder, name, n, ticks):
         print(f"{program:10}" + "    ".join(stats))
 
 
-def queries(folder):
+def queries(folder, passes_by_name=probes.DEFAULTS):
     rows = read(folder / "queries.csv", PROBE_COLUMNS)
-    if set(row["probe"] for row in rows) != set(probes.DEFAULTS):
+    if set(row["probe"] for row in rows) != set(passes_by_name):
         raise ValueError("Missing or unexpected probes")
     print("Query probes  N=131072  microseconds per pass, median [min, max]")
     counts = set()
-    for name, passes in probes.DEFAULTS.items():
+    for name, passes in passes_by_name.items():
         samples = [row for row in rows if row["probe"] == name]
         counts.add(check_order(samples, ("baseline", "becs"), 1, name))
         expected = (131072, passes, *probes.expected(name, 131072, passes))
@@ -104,6 +105,7 @@ def queries(folder):
             print(f"{name:10} {client:9} {summary(times)}")
     if len(counts) != 1:
         raise ValueError("Unequal numbers of probe rounds")
+    return counts.pop()
 
 
 def main():
