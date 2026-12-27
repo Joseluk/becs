@@ -1,25 +1,101 @@
 <p align="center">
-  <img src="assets/cover.svg" width="830" alt="becs: a heart made of boxes, with blood">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/cover.svg">
+    <source media="(max-width: 600px)" srcset="assets/pulse-small.svg">
+    <img src="assets/pulse.svg" width="830" alt="becs, a headless ECS for Blood. A heart of 295 simulated cubes beats in sync with its motion trace.">
+  </picture>
 </p>
 
 <p align="center">
-  <b>An entity component system for games, written in Blood.</b>
+  <b>An entity component system for games and simulations, written in Blood.</b><br>
+  Typed components, cached queries and deterministic replay.
 </p>
 
 <p align="center">
   <a href="https://github.com/Joseluk/becs/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Joseluk/becs/ci.yml?branch=main&style=flat-square&label=ci"></a>
-  <a href="#status"><img alt="Status: in development" src="https://img.shields.io/badge/status-in_development-636b74?style=flat-square"></a>
-  <a href="https://github.com/anomalyco/blood"><img alt="Blood 0.0.23 or later" src="https://img.shields.io/badge/blood-0.0.23%2B-dc1f3a?style=flat-square"></a>
+  <a href="#status"><img alt="Status: in development" src="https://img.shields.io/badge/status-dev-636b74?style=flat-square"></a>
+  <a href="https://github.com/anomalyco/blood"><img alt="Blood 0.0.23" src="https://img.shields.io/badge/blood-0.0.23-dc1f3a?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square"></a>
 </p>
 
-## A headless world
+<p align="center">
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#platforms">Platforms</a> ·
+  <a href="#status">API</a> ·
+  <a href="examples/pulse/">Pulse</a>
+</p>
 
-becs stores entities, components and relationships in [Blood](https://github.com/anomalyco/blood).
-Use the same simulation in a test, a server or a client. The core provides
-no host services and depends on no window, clock or graphics API.
+## Benchmarks
 
-## Move two coordinates
+**90 million position updates in 13.199 ms.** The [movement scene](examples/movement/)
+has one million entities. A single thread updates the 750,000 with velocity
+for 120 ticks. All four clients produced the same counts, coordinate sums and
+sum of squares as the independent model.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/speed-movement-small.svg">
+    <img src="assets/speed-movement.svg" width="830" alt="One million entities, 120 ticks. Median step time was 13.199 ms for becs, 18.606 ms for Bevy ECS, 34.144 ms for Flecs and 161.216 ms for EnTT.">
+  </picture>
+</p>
+
+On this scene, becs delivered **1.41× the throughput of Bevy ECS, 2.59× that of
+Flecs and 12.21× that of EnTT**. The bars show updates per second calculated
+from the median of five runs. Setup took a separate 44.971 ms for becs.
+
+### What changes with the workload?
+
+becs had the lowest median for both movement sizes and the query across
+128 archetypes. EnTT led on sparse churn and retargeting. The [mixed
+workloads](benchmarks/workloads/) check the totals at every tick and compare
+every final row to an independent model.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/speed-workloads-small.svg">
+    <img src="assets/speed-workloads.svg" width="830" alt="Median time over 120 ticks, excluding setup. becs leads at 100k and 1M movement and across 128 archetypes. EnTT leads on sparse changes and relationships.">
+  </picture>
+</p>
+
+These [measurements](benchmarks/results/9106389/) are from a shared Ryzen 7
+9800X3D running Windows 11. The comparison uses Blood 0.0.23, Flecs 4.2.0,
+EnTT 3.15.0 and Bevy ECS 0.18.1. EnTT also had the lowest setup median
+in all five cases.
+
+<details>
+<summary>Inspect all 248 samples and reproduce the charts</summary>
+
+The [full report](benchmarks/results/9106389/README.md) includes setup,
+edit and step times, compiler flags, the exact revision and links to the
+raw CSVs. The [movement](benchmarks/reference/README.md) and
+[mixed-workload](benchmarks/workloads/README.md) runners build the
+reference programs on request. The following checks need only Python 3.
+
+```sh
+python benchmarks/report.py benchmarks/results/9106389
+python tools/charts.py --check
+```
+
+</details>
+
+## Quick start
+
+Use [Blood 0.0.23](https://github.com/anomalyco/blood#get-started) and
+Clang 16 or newer. From the repository root, run the tests and two examples.
+
+```sh
+blood check
+blood lint
+blood test --release
+blood run records.main --release
+blood run movement.main --release -- 100000 120
+```
+
+The movement program prints six deterministic result fields, then setup and
+total step time in nanoseconds. See the [build notes](CONTRIBUTING.md#build-and-test).
+
+### Move two coordinates
 
 Add `Dep { name: "becs" }` to a package in the same workspace as `pkg/becs`.
 This example is compiled and tested as a separate consumer in CI.
@@ -67,25 +143,24 @@ requested output. [Typed records](docs/records.md) use one word per derived
 field. For compact representations, use a custom codec or
 [borrow the packed columns](docs/queries.md).
 
-## Run it
+## Platforms
 
-Use Blood 0.0.23 and Clang 16 or newer. See the [build notes](CONTRIBUTING.md#build-and-test).
+The [core package](pkg/becs/) uses no FFI or host capabilities. The examples
+provide the clocks, standard streams and C exports they need. The [CI
+workflow](.github/workflows/ci.yml) checks the following integration paths.
 
-```sh
-blood check
-blood lint
-blood test --release
-blood run records.main --release
-blood run movement.main --release -- 100000 120
-```
+| Target | Verified path |
+|---|---|
+| Linux x86-64 | Release suite, reference models, native and WebAssembly checkpoint exchange |
+| Windows x86-64 | Native suite, with release and C ABI checks also run locally |
+| macOS ARM64 | Release suite on Apple Silicon |
+| WebAssembly | Freestanding module with zero host imports, plus WASI movement |
+| iOS ARM64 | Device and simulator libraries linked, C movement checks run in the simulator |
+| Android ARM64 | NDK shared library linked and exported entry point checked |
 
-The [movement example](examples/movement/README.md) runs 120 fixed steps on
-100,000 entities, 75,000 of them moving. The first six output fields describe
-the scene and its final state. The last two measure setup and stepping on your
-machine. The [comparison clients](benchmarks/workloads/README.md) also exercise
-frequent sparse edits, retargeting with reverse lookup, and 128 archetypes.
-The [recorded samples](benchmarks/results/9106389/README.md) include all
-four implementations, with tradeoffs and instructions for independent checks.
+See the [platform commands](CONTRIBUTING.md#platform-checks) and the
+[verified CI run](https://github.com/Joseluk/becs/actions/runs/52027534520).
+Physical Android and iPhone performance remains unmeasured.
 
 ## Status
 

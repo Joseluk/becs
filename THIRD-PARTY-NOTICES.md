@@ -7,6 +7,10 @@ The designs of [EnTT](https://github.com/skypjack/entt/blob/master/LICENSE) and
 [Bevy ECS](https://github.com/bevyengine/bevy/tree/main/crates/bevy_ecs) also inform
 the storage and scheduling choices. Neither library is bundled in the Blood package.
 
+The generated artwork embeds the repository's [OpenMono fonts](assets/fonts/)
+under the [SIL Open Font License 1.1](assets/fonts/LICENSE). The font files
+and their copyright notices are included unchanged.
+
 ## Flecs
 
 [Flecs](https://github.com/SanderMertens/flecs) is available under the MIT License:

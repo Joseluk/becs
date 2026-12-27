@@ -42,14 +42,19 @@ in another way, as with the schedule of Bevy or the sparse sets of EnTT, say so 
 
 ## The pictures
 
-What is in `assets/` is drawn by one command. It needs Python 3, and Chrome for the PNG image:
+Regenerate the artwork from the repository root. Use Python 3.10 or later,
+Blood 0.0.23 and Chrome for the social PNG.
 
 ```sh
 python tools/cards.py
 ```
 
-Do not edit what it makes: `tools/art.py` has the mark and the picture of becs. `tools/ink.py`, `tools/solid.py` and
-`tools/cards.py` are the same in all the [family](README.md#the-family).
+Edit the sources instead of the generated pictures. `tools/art.py` describes
+the identity, and `tools/ink.py` and `tools/solid.py` draw the type, textures
+and geometry. The [cover generator](tools/pulse.py) runs a [Blood simulation](examples/pulse/README.md).
+Pass `--program PATH` to reuse a built pulse executable. `python tools/charts.py`
+redraws just the benchmark panels from the checked CSVs. Run it with
+`--check` to verify every panel against its source measurements.
 
 ## Guidelines
 

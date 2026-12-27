@@ -3,8 +3,11 @@ from solid import Scene, box
 
 NAME = "becs"
 TITLE = "becs: a heart made of boxes, with blood"
-LINES = [["Entities, components, systems."], ["An ECS for games."], [["pure Blood"], ", no FFI."]]
-LAST = ["after ", ["Flecs"], ", with ideas from Bevy and EnTT."]
+LAST = [["ECS"], " in Blood. 120 ticks on one thread."]
+
+
+def social_lines(ms):
+    return [["One million entities."], ["90 million position updates."], [[f"{ms:.3f}"], " ms median."]]
 
 HEART = [
     "..###...###..",

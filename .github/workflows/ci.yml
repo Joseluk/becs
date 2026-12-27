@@ -28,6 +28,13 @@ jobs:
       - run: blood lint
       - run: blood test --release
       - run: python3 tools/check_api.py
+      - name: Verify the illustrated README against the recorded data and live ECS
+        run: |
+          mkdir -p target
+          python3 benchmarks/report.py benchmarks/results/9106389
+          python3 tools/charts.py --check
+          blood build pulse.main --release -o target/pulse
+          python3 tools/pulse.py --program target/pulse --check
       - name: Check the release movement example against the scalar model
         run: |
           mkdir -p target

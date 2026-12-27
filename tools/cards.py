@@ -1,8 +1,9 @@
-"""python tools/cards.py: draws all that is in `assets/`, from what `tools/art.py` says.
+"""Draw the brand, benchmark panels and simulation covers with python tools/cards.py.
 
 It makes the mark (`icon.svg`), the mark with the name (`lockup.svg`), the head of the README (`cover.svg`) and what others
 show of a link to the repository (`social-preview.png`). Headless Chrome makes that last one: set CHROME if it is not found.
 """
+import argparse
 import os
 import pathlib
 import re
@@ -11,7 +12,9 @@ import subprocess
 import tempfile
 
 import art
+import charts
 import ink
+import pulse
 
 LEFT, RIGHT = 96, 1504
 ASSETS = ink.ROOT / "assets"
@@ -46,11 +49,12 @@ def social():
     image = ink.Image(1600, 800, art.TITLE, with_smoke=True)
     image.picture(LEFT - 4, 62, 112, ASSETS / "lockup.svg")
     image.body.append(art.picture(1190, 300, 1.0))
-    for i, line in enumerate(art.LINES):
+    ms = charts.medians()["movement-1m"]["becs"] / 1e6
+    for i, line in enumerate(art.social_lines(ms)):
         image.line(LEFT, 332 + i * 84, line, 44)
     image.line(LEFT, 630, art.LAST, 44)
     image.text(LEFT, 746, f"github.com/Joseluk/{art.NAME} · MIT · pure Blood", 24, ink.GREY)
-    image.text(RIGHT, 746, "in planning", 24, ink.GREY, end=True)
+    image.text(RIGHT, 746, f"Windows x64 · 5 runs · {charts.REVISION}", 24, ink.GREY, end=True)
     return image
 
 
@@ -75,8 +79,13 @@ def draw_png(image, png, chrome):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--program", type=pathlib.Path, help="existing pulse executable")
+    args = parser.parse_args()
     mark()
     write(ASSETS / "cover.svg", cover().svg())
+    charts.draw()
+    pulse.draw(args.program or pulse.build())
     chrome = find_chrome()
     if chrome:
         draw_png(social(), ASSETS / "social-preview.png", chrome)
