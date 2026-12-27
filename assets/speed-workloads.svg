@@ -4,7 +4,7 @@
 <text class="stamp" x="136.0" y="66.0" font-size="26" fill="#ff435a" xml:space="preserve">COMPARISONS</text>
 <text class="text" x="1524.0" y="66.0" font-size="26" fill="#b0aaad" text-anchor="end" xml:space="preserve">Median milliseconds  /  lower is better</text>
 <text class="stamp" x="76.0" y="163.0" font-size="58" fill="#f2f2f2" xml:space="preserve">becs led </text>
-<filter id="ink0-58" x="-6%" y="-20%" width="112%" height="140%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.0142 0.0220" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="13.15" xChannelSelector="R" yChannelSelector="G"/></filter><rect x="389.2" y="105.6" width="258.7" height="78.9" rx="7.7" fill="#dc1f3a" filter="url(#ink0-58)"/><text class="stamp" x="408.3" y="163.0" font-size="58" letter-spacing="2.32" fill="#0a0a0a" xml:space="preserve">3 OF 5</text>
+<filter id="ink0-58" x="-6%" y="-20%" width="112%" height="140%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.0142 0.0220" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="13.15" xChannelSelector="R" yChannelSelector="G"/></filter><rect x="389.2" y="105.6" width="258.7" height="78.9" rx="7.7" fill="#dc1f3a" filter="url(#ink0-58)"/><text class="stamp" x="408.3" y="163.0" font-size="58" letter-spacing="2.32" fill="#0a0a0a" xml:space="preserve">5 OF 5</text>
 <text class="stamp" x="664.9" y="163.0" font-size="58" fill="#f2f2f2" xml:space="preserve">cases</text>
 <text class="text" x="1524.0" y="161.0" font-size="30" fill="#b0aaad" text-anchor="end" xml:space="preserve">120 ticks  /  1 thread</text>
 <path d="M76 214L1524 214" stroke="#40383c" stroke-width="2"/>
@@ -23,10 +23,10 @@
 <text class="text" x="146.0" y="344.0" font-size="35" fill="#f2f2f2" xml:space="preserve">Movement</text>
 <text class="text" x="640.0" y="344.0" font-size="33" fill="#b0aaad" text-anchor="end" xml:space="preserve">100k</text>
 <rect x="673.00" y="305.00" width="184.00" height="54" fill="#dc1f3a"/>
-<text class="stamp" x="843.0" y="344.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">1.155</text>
-<text class="text" x="1059.0" y="344.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">1.604</text>
-<text class="text" x="1275.0" y="344.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">3.196</text>
-<text class="text" x="1491.0" y="344.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">14.687</text>
+<text class="stamp" x="843.0" y="344.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">1.301</text>
+<text class="text" x="1059.0" y="344.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">1.957</text>
+<text class="text" x="1275.0" y="344.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">3.144</text>
+<text class="text" x="1491.0" y="344.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">18.286</text>
 <path d="M76 370L1524 370" stroke="#2c272a" stroke-width="2"/>
 <path d="M78 396L104 396" stroke="#ff435a" stroke-width="4"/>
 <rect x="109.00" y="392.00" width="8.00" height="8" fill="#ff435a"/>
@@ -37,10 +37,10 @@
 <text class="text" x="146.0" y="420.0" font-size="35" fill="#f2f2f2" xml:space="preserve">Movement</text>
 <text class="text" x="640.0" y="420.0" font-size="33" fill="#b0aaad" text-anchor="end" xml:space="preserve">1M</text>
 <rect x="673.00" y="381.00" width="184.00" height="54" fill="#dc1f3a"/>
-<text class="stamp" x="843.0" y="420.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">13.199</text>
-<text class="text" x="1059.0" y="420.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">18.606</text>
-<text class="text" x="1275.0" y="420.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">34.144</text>
-<text class="text" x="1491.0" y="420.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">161.216</text>
+<text class="stamp" x="843.0" y="420.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">16.461</text>
+<text class="text" x="1059.0" y="420.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">27.139</text>
+<text class="text" x="1275.0" y="420.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">39.186</text>
+<text class="text" x="1491.0" y="420.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">325.858</text>
 <path d="M76 446L1524 446" stroke="#2c272a" stroke-width="2"/>
 <rect x="78.00" y="468.00" width="9.00" height="9" fill="#ff435a"/>
 <rect x="78.00" y="480.00" width="9.00" height="9" fill="#ff435a"/>
@@ -57,10 +57,10 @@
 <text class="text" x="146.0" y="496.0" font-size="35" fill="#f2f2f2" xml:space="preserve">128 archetypes</text>
 <text class="text" x="640.0" y="496.0" font-size="33" fill="#b0aaad" text-anchor="end" xml:space="preserve">100k</text>
 <rect x="673.00" y="457.00" width="184.00" height="54" fill="#dc1f3a"/>
-<text class="stamp" x="843.0" y="496.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">0.847</text>
-<text class="text" x="1059.0" y="496.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">2.179</text>
-<text class="text" x="1275.0" y="496.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">1.440</text>
-<text class="text" x="1491.0" y="496.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">18.769</text>
+<text class="stamp" x="843.0" y="496.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">1.084</text>
+<text class="text" x="1059.0" y="496.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">2.580</text>
+<text class="text" x="1275.0" y="496.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">1.188</text>
+<text class="text" x="1491.0" y="496.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">19.473</text>
 <path d="M76 522L1524 522" stroke="#2c272a" stroke-width="2"/>
 <rect x="78.00" y="544.00" width="9.00" height="9" fill="#ff435a"/>
 <rect x="78.00" y="556.00" width="9.00" height="9" fill="#52222b"/>
@@ -76,11 +76,11 @@
 <rect x="114.00" y="568.00" width="9.00" height="9" fill="#52222b"/>
 <text class="text" x="146.0" y="572.0" font-size="35" fill="#f2f2f2" xml:space="preserve">Sparse churn</text>
 <text class="text" x="640.0" y="572.0" font-size="33" fill="#b0aaad" text-anchor="end" xml:space="preserve">100k</text>
-<text class="text" x="843.0" y="572.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">91.970</text>
-<text class="text" x="1059.0" y="572.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">211.554</text>
-<text class="text" x="1275.0" y="572.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">299.882</text>
-<rect x="1321.00" y="533.00" width="184.00" height="54" fill="#dc1f3a"/>
-<text class="stamp" x="1491.0" y="572.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">59.093</text>
+<rect x="673.00" y="533.00" width="184.00" height="54" fill="#dc1f3a"/>
+<text class="stamp" x="843.0" y="572.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">48.715</text>
+<text class="text" x="1059.0" y="572.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">177.038</text>
+<text class="text" x="1275.0" y="572.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">231.377</text>
+<text class="text" x="1491.0" y="572.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">60.583</text>
 <path d="M76 598L1524 598" stroke="#2c272a" stroke-width="2"/>
 <path d="M83 636L114 622" stroke="#ff435a" stroke-width="4"/>
 <rect x="108.00" y="616.00" width="12.00" height="12" fill="#ff435a"/>
@@ -89,11 +89,11 @@
 <rect x="77.00" y="630.00" width="12.00" height="12" fill="#ff435a"/>
 <text class="text" x="146.0" y="648.0" font-size="35" fill="#f2f2f2" xml:space="preserve">Retargeting</text>
 <text class="text" x="640.0" y="648.0" font-size="33" fill="#b0aaad" text-anchor="end" xml:space="preserve">100k</text>
-<text class="text" x="843.0" y="648.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">282.903</text>
-<text class="text" x="1059.0" y="648.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">405.070</text>
-<text class="text" x="1275.0" y="648.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">305.731</text>
-<rect x="1321.00" y="609.00" width="184.00" height="54" fill="#dc1f3a"/>
-<text class="stamp" x="1491.0" y="648.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">203.266</text>
+<rect x="673.00" y="609.00" width="184.00" height="54" fill="#dc1f3a"/>
+<text class="stamp" x="843.0" y="648.0" font-size="35" fill="#0c0c0c" text-anchor="end" xml:space="preserve">153.871</text>
+<text class="text" x="1059.0" y="648.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">405.491</text>
+<text class="text" x="1275.0" y="648.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">299.775</text>
+<text class="text" x="1491.0" y="648.0" font-size="35" fill="#f2f2f2" text-anchor="end" xml:space="preserve">209.665</text>
 <path d="M76 696L1524 696" stroke="#40383c" stroke-width="2"/>
 <rect x="76.00" y="731.00" width="22.00" height="22" fill="#dc1f3a"/>
 <text class="text" x="115.0" y="751.0" font-size="26" fill="#f2f2f2" xml:space="preserve">Fastest in row</text>

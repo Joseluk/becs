@@ -32,7 +32,9 @@ jobs:
       - name: Verify the illustrated README against the recorded data and live ECS
         run: |
           mkdir -p target
-          python3 benchmarks/report.py benchmarks/results/9106389
+          python3 benchmarks/test_series.py
+          python3 benchmarks/series.py --check benchmarks/results/4686d02
+          python3 benchmarks/series.py --check benchmarks/results/4686d02/repeat
           python3 tools/charts.py --check
           blood build pulse.main --release -o target/pulse
           python3 tools/pulse.py --program target/pulse --check

@@ -4,7 +4,7 @@
 <text class="stamp" x="136.0" y="66.0" font-size="26" fill="#ff435a" xml:space="preserve">BECS / MOTION</text>
 <text class="text" x="1524.0" y="66.0" font-size="26" fill="#b0aaad" text-anchor="end" xml:space="preserve">1,000,000 entities  /  120 ticks  /  1 thread</text>
 <text class="stamp" x="76.0" y="163.0" font-size="62" fill="#f2f2f2" xml:space="preserve">90,000,000 updates in </text>
-<filter id="ink0-62" x="-6%" y="-20%" width="112%" height="140%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.0133 0.0206" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="14.05" xChannelSelector="R" yChannelSelector="G"/></filter><rect x="894.4" y="101.6" width="276.5" height="84.3" rx="8.3" fill="#dc1f3a" filter="url(#ink0-62)"/><text class="stamp" x="914.9" y="163.0" font-size="62" letter-spacing="2.48" fill="#0a0a0a" xml:space="preserve">13.199</text>
+<filter id="ink0-62" x="-6%" y="-20%" width="112%" height="140%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.0133 0.0206" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="14.05" xChannelSelector="R" yChannelSelector="G"/></filter><rect x="894.4" y="101.6" width="276.5" height="84.3" rx="8.3" fill="#dc1f3a" filter="url(#ink0-62)"/><text class="stamp" x="914.9" y="163.0" font-size="62" letter-spacing="2.48" fill="#0a0a0a" xml:space="preserve">16.461</text>
 <text class="stamp" x="1188.9" y="163.0" font-size="62" fill="#f2f2f2" xml:space="preserve">ms</text>
 <svg x="1401" y="86" width="107.0" height="107" viewBox="-3.0 -3.0 106.0 106.0"><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M25.7 38.9L25.7 21.5L17.3 27.8L17.4 45.3Z" fill="#5c0e1c"/><path d="M8.8 18.9L25.7 21.5L17.3 27.8L0.4 25.3Z" fill="#dc1f3a"/><path d="M0.4 42.7L17.4 45.3L17.3 27.8L0.4 25.3Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M42.7 59.0L42.7 41.5L34.3 47.9L34.3 65.4Z" fill="#5c0e1c"/><path d="M25.7 38.9L42.7 41.5L34.3 47.9L17.4 45.3Z" fill="#dc1f3a"/><path d="M17.4 62.8L34.3 65.4L34.3 47.9L17.4 45.3Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M59.6 79.0L59.6 61.6L51.3 68.0L51.3 85.4Z" fill="#5c0e1c"/><path d="M42.7 59.0L59.6 61.6L51.3 68.0L34.3 65.4Z" fill="#dc1f3a"/><path d="M34.4 82.8L51.3 85.4L51.3 68.0L34.3 65.4Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M42.7 41.5L42.7 24.0L34.3 30.4L34.3 47.9Z" fill="#5c0e1c"/><path d="M25.7 21.5L42.7 24.0L34.3 30.4L17.3 27.8Z" fill="#dc1f3a"/><path d="M17.4 45.3L34.3 47.9L34.3 30.4L17.3 27.8Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M59.6 61.6L59.6 44.1L51.3 50.5L51.3 68.0Z" fill="#5c0e1c"/><path d="M42.7 41.5L59.6 44.1L51.3 50.5L34.3 47.9Z" fill="#dc1f3a"/><path d="M34.3 65.4L51.3 68.0L51.3 50.5L34.3 47.9Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M42.7 24.0L42.7 6.6L34.3 12.9L34.3 30.4Z" fill="#5c0e1c"/><path d="M25.7 4.0L42.7 6.6L34.3 12.9L17.3 10.3Z" fill="#dc1f3a"/><path d="M17.3 27.8L34.3 30.4L34.3 12.9L17.3 10.3Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M59.6 44.1L59.7 26.6L51.3 33.0L51.3 50.5Z" fill="#5c0e1c"/><path d="M42.7 24.0L59.7 26.6L51.3 33.0L34.3 30.4Z" fill="#dc1f3a"/><path d="M34.3 47.9L51.3 50.5L51.3 33.0L34.3 30.4Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M76.6 64.2L76.7 46.7L68.4 53.1L68.4 70.6Z" fill="#5c0e1c"/><path d="M59.6 44.1L76.7 46.7L68.4 53.1L51.3 50.5Z" fill="#dc1f3a"/><path d="M51.3 68.0L68.4 70.6L68.4 53.1L51.3 50.5Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M76.7 46.7L76.7 29.2L68.4 35.6L68.4 53.1Z" fill="#5c0e1c"/><path d="M59.7 26.6L76.7 29.2L68.4 35.6L51.3 33.0Z" fill="#dc1f3a"/><path d="M51.3 50.5L68.4 53.1L68.4 35.6L51.3 33.0Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M76.7 29.2L76.7 11.7L68.4 18.0L68.4 35.6Z" fill="#5c0e1c"/><path d="M59.7 9.1L76.7 11.7L68.4 18.0L51.3 15.4Z" fill="#dc1f3a"/><path d="M51.3 33.0L68.4 35.6L68.4 18.0L51.3 15.4Z" fill="#dc1f3a"/></g><g stroke="#0c0c0c" stroke-width="2.0" stroke-linejoin="round"><path d="M93.7 49.3L93.7 31.8L85.5 38.2L85.5 55.7Z" fill="#5c0e1c"/><path d="M76.7 29.2L93.7 31.8L85.5 38.2L68.4 35.6Z" fill="#dc1f3a"/><path d="M68.4 53.1L85.5 55.7L85.5 38.2L68.4 35.6Z" fill="#dc1f3a"/></g><path fill="#dc1f3a" d="M-0.6 42.8C4.9 44.0 6.9 48.0 6.9 52.0L6.9 51.8C4.9 55.8 4.9 61.0 8.9 61.0C12.9 61.0 12.9 55.8 10.9 51.8L10.9 52.0C10.9 48.0 12.9 44.0 18.4 42.8Z"/><path fill="#dc1f3a" d="M34.0 82.9C39.3 84.2 41.3 88.0 41.3 91.9L41.3 87.2C39.3 91.0 39.3 96.0 43.2 96.0C47.0 96.0 47.0 91.0 45.1 87.2L45.1 91.9C45.1 88.0 47.0 84.2 52.4 82.9Z"/><path fill="#dc1f3a" d="M50.3 68.1C55.9 69.3 57.9 73.3 57.9 77.2L57.9 79.0C55.9 82.9 55.9 88.1 59.8 88.1C63.8 88.1 63.8 82.9 61.8 79.0L61.8 77.2C61.8 73.3 63.8 69.3 69.4 68.1Z"/></svg>
 <path d="M76 216L1524 216" stroke="#40383c" stroke-width="2"/>
@@ -13,41 +13,40 @@
 <text class="text" x="1524.0" y="269.0" font-size="27" fill="#b0aaad" text-anchor="end" xml:space="preserve">Total time</text>
 <defs><pattern id="wet" width="192" height="84" patternUnits="userSpaceOnUse"><rect width="192" height="84" fill="#96102a"/><image width="192" height="84" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAAAqAQMAAAB2lcxxAAAABlBMVEUAAADcHzoqoqK3AAAAAXRSTlMAQObYZgAAAXBJREFUeNolkTGutDAMhH2ed5QtVxuQKKDfI6Qgp+AIFEu0SkWJcok/f0p6KKgiJFDwG/NoiDUj+/OYhvDTNY7lu6h/fgqLl2He6AVpapghZnpP1bdc85mhkittWNj4xqNIOmnfuGgTihpSuaYjoQNZ/PXUTpUTW+tFDEO4mBq3o0N6d5BoyVfWU/192sDkmy3auP4bgmGKaz6yHh8CSAeoZld8lBWCyHymJfz4hilfgGqnx7eEYvzM+/b/ow4UvJ+M5t1bQFlsDcYoFLODbU2Daj0TgO9Bf6BgAWgBGtmnuEFHAxteQfu6L2xmGqu+cvEMSzaeCvsalOEWOey0BNlr3/YzXzRV/dOCwSAuUn82TD4TvbtHX28Se26pLz6v4T7C7EgN6IDgTxbbKMHLgt4QrhNum4srKZHElpAoTFZd3ObWz2TVgpvMLiImGrUEj7CSZiptkmVl1ZIOoNcIvryDF6owYLb2tMsM3T2+Txd/AY6TdSc6C2FTAAAAAElFTkSuQmCC"/></pattern><pattern id="print" width="9" height="9" patternUnits="userSpaceOnUse"><rect width="9" height="9" fill="#756f73"/><path d="M0 9L9 0" stroke="#969196" stroke-width="2"/></pattern></defs>
 <path d="M345 300L345 624" stroke="#443a3f" stroke-width="2"/>
-<path d="M449 300L449 624" stroke="#2b2629" stroke-width="2"/>
-<path d="M552 300L552 624" stroke="#443a3f" stroke-width="2"/>
-<path d="M656 300L656 624" stroke="#2b2629" stroke-width="2"/>
-<path d="M759 300L759 624" stroke="#443a3f" stroke-width="2"/>
-<path d="M863 300L863 624" stroke="#2b2629" stroke-width="2"/>
-<path d="M966 300L966 624" stroke="#443a3f" stroke-width="2"/>
-<path d="M1070 300L1070 624" stroke="#2b2629" stroke-width="2"/>
+<path d="M466 300L466 624" stroke="#2b2629" stroke-width="2"/>
+<path d="M587 300L587 624" stroke="#443a3f" stroke-width="2"/>
+<path d="M708 300L708 624" stroke="#2b2629" stroke-width="2"/>
+<path d="M828 300L828 624" stroke="#443a3f" stroke-width="2"/>
+<path d="M949 300L949 624" stroke="#2b2629" stroke-width="2"/>
+<path d="M1070 300L1070 624" stroke="#443a3f" stroke-width="2"/>
 <text class="stamp" x="76.0" y="354.0" font-size="42" fill="#ff435a" xml:space="preserve">becs</text>
-<rect x="345.00" y="320.00" width="706.21" height="42" fill="url(#wet)"/>
-<rect x="1047.21" y="320.00" width="4.00" height="42" fill="#ff435a"/>
-<text class="stamp" x="1256.0" y="354.0" font-size="39" fill="#ff435a" text-anchor="end" xml:space="preserve">6.82B</text>
-<text class="stamp" x="1524.0" y="354.0" font-size="37" fill="#ff435a" text-anchor="end" xml:space="preserve">13.199 ms</text>
+<rect x="345.00" y="320.00" width="660.66" height="42" fill="url(#wet)"/>
+<rect x="1001.66" y="320.00" width="4.00" height="42" fill="#ff435a"/>
+<text class="stamp" x="1256.0" y="354.0" font-size="39" fill="#ff435a" text-anchor="end" xml:space="preserve">5.47B</text>
+<text class="stamp" x="1524.0" y="354.0" font-size="37" fill="#ff435a" text-anchor="end" xml:space="preserve">16.461 ms</text>
 <text class="text" x="76.0" y="435.0" font-size="42" fill="#f2f2f2" xml:space="preserve">Bevy ECS</text>
-<rect x="345.00" y="401.00" width="501.00" height="42" fill="url(#print)"/>
-<rect x="842.00" y="401.00" width="4.00" height="42" fill="#bdb9b9"/>
-<text class="stamp" x="1256.0" y="435.0" font-size="39" fill="#f2f2f2" text-anchor="end" xml:space="preserve">4.84B</text>
-<text class="text" x="1524.0" y="435.0" font-size="37" fill="#f2f2f2" text-anchor="end" xml:space="preserve">18.606 ms</text>
+<rect x="345.00" y="401.00" width="400.71" height="42" fill="url(#print)"/>
+<rect x="741.71" y="401.00" width="4.00" height="42" fill="#bdb9b9"/>
+<text class="stamp" x="1256.0" y="435.0" font-size="39" fill="#f2f2f2" text-anchor="end" xml:space="preserve">3.32B</text>
+<text class="text" x="1524.0" y="435.0" font-size="37" fill="#f2f2f2" text-anchor="end" xml:space="preserve">27.139 ms</text>
 <text class="text" x="76.0" y="516.0" font-size="42" fill="#f2f2f2" xml:space="preserve">Flecs</text>
-<rect x="345.00" y="482.00" width="273.00" height="42" fill="url(#print)"/>
-<rect x="614.00" y="482.00" width="4.00" height="42" fill="#bdb9b9"/>
-<text class="stamp" x="1256.0" y="516.0" font-size="39" fill="#f2f2f2" text-anchor="end" xml:space="preserve">2.64B</text>
-<text class="text" x="1524.0" y="516.0" font-size="37" fill="#f2f2f2" text-anchor="end" xml:space="preserve">34.144 ms</text>
+<rect x="345.00" y="482.00" width="277.52" height="42" fill="url(#print)"/>
+<rect x="618.52" y="482.00" width="4.00" height="42" fill="#bdb9b9"/>
+<text class="stamp" x="1256.0" y="516.0" font-size="39" fill="#f2f2f2" text-anchor="end" xml:space="preserve">2.30B</text>
+<text class="text" x="1524.0" y="516.0" font-size="37" fill="#f2f2f2" text-anchor="end" xml:space="preserve">39.186 ms</text>
 <text class="text" x="76.0" y="597.0" font-size="42" fill="#f2f2f2" xml:space="preserve">EnTT</text>
-<rect x="345.00" y="563.00" width="57.82" height="42" fill="url(#print)"/>
-<rect x="398.82" y="563.00" width="4.00" height="42" fill="#bdb9b9"/>
-<text class="stamp" x="1256.0" y="597.0" font-size="39" fill="#f2f2f2" text-anchor="end" xml:space="preserve">0.56B</text>
-<text class="text" x="1524.0" y="597.0" font-size="37" fill="#f2f2f2" text-anchor="end" xml:space="preserve">161.216 ms</text>
+<rect x="345.00" y="563.00" width="33.37" height="42" fill="url(#print)"/>
+<rect x="374.37" y="563.00" width="4.00" height="42" fill="#bdb9b9"/>
+<text class="stamp" x="1256.0" y="597.0" font-size="39" fill="#f2f2f2" text-anchor="end" xml:space="preserve">0.28B</text>
+<text class="text" x="1524.0" y="597.0" font-size="37" fill="#f2f2f2" text-anchor="end" xml:space="preserve">325.858 ms</text>
 <path d="M76 650L1524 650" stroke="#40383c" stroke-width="2"/>
 <text class="stamp" x="76.0" y="717.0" font-size="38" fill="#ff435a" xml:space="preserve">becs</text>
-<text class="stamp" x="282.0" y="717.0" font-size="39" fill="#f2f2f2" xml:space="preserve">1.41×</text>
+<text class="stamp" x="282.0" y="717.0" font-size="39" fill="#f2f2f2" xml:space="preserve">1.65×</text>
 <text class="text" x="408.0" y="717.0" font-size="32" fill="#b0aaad" xml:space="preserve">vs Bevy ECS</text>
-<text class="stamp" x="743.0" y="717.0" font-size="39" fill="#f2f2f2" xml:space="preserve">2.59×</text>
+<text class="stamp" x="743.0" y="717.0" font-size="39" fill="#f2f2f2" xml:space="preserve">2.38×</text>
 <text class="text" x="869.0" y="717.0" font-size="32" fill="#b0aaad" xml:space="preserve">vs Flecs</text>
-<text class="stamp" x="1160.0" y="717.0" font-size="39" fill="#f2f2f2" xml:space="preserve">12.21×</text>
+<text class="stamp" x="1160.0" y="717.0" font-size="39" fill="#f2f2f2" xml:space="preserve">19.80×</text>
 <text class="text" x="1309.4" y="717.0" font-size="32" fill="#b0aaad" xml:space="preserve">vs EnTT</text>
 <path d="M76 757L1524 757" stroke="#40383c" stroke-width="2"/>
 <text class="text" x="76.0" y="810.0" font-size="26" fill="#b0aaad" xml:space="preserve">750,000 matches per tick  /  5 runs  /  median</text>
-<text class="text" x="1524.0" y="810.0" font-size="26" fill="#b0aaad" text-anchor="end" xml:space="preserve">Windows x64  /  9106389</text><filter id="grain" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.05 0 0 0 -0.0195"/></filter><rect width="100%" height="100%" filter="url(#grain)"/></svg>
+<text class="text" x="1524.0" y="810.0" font-size="26" fill="#b0aaad" text-anchor="end" xml:space="preserve">Windows x64  /  4686d02</text><filter id="grain" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.05 0 0 0 -0.0195"/></filter><rect width="100%" height="100%" filter="url(#grain)"/></svg>

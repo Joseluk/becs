@@ -28,7 +28,7 @@
 
 ## Benchmarks
 
-**90 million position updates in 13.199 ms.** The [movement scene](examples/movement/)
+**90 million position updates in 16.461 ms.** The [movement scene](examples/movement/)
 has one million entities. A single thread updates the 750,000 with velocity
 for 120 ticks. All four clients produced the same counts, coordinate sums and
 sum of squares as the independent model.
@@ -36,44 +36,71 @@ sum of squares as the independent model.
 <p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/speed-movement-small.svg">
-    <img src="assets/speed-movement.svg" width="830" alt="One million entities, 120 ticks. Median step time was 13.199 ms for becs, 18.606 ms for Bevy ECS, 34.144 ms for Flecs and 161.216 ms for EnTT.">
+    <img src="assets/speed-movement.svg" width="830" alt="One million entities, 120 ticks. Median step time was 16.461 ms for becs, 27.139 ms for Bevy ECS, 39.186 ms for Flecs and 325.858 ms for EnTT.">
   </picture>
 </p>
 
-On this scene, becs delivered **1.41× the throughput of Bevy ECS, 2.59× that of
-Flecs and 12.21× that of EnTT**. The bars show updates per second calculated
-from the median of five runs. Setup took a separate 44.971 ms for becs.
+On this scene, becs delivered **1.65× the throughput of Bevy ECS, 2.38× that of
+Flecs and 19.80× that of EnTT**. The bars show updates per second calculated
+from the median of five runs. Setup took a separate 50.073 ms for becs.
 
 ### What changes with the workload?
 
-becs had the lowest median for both movement sizes and the query across
-128 archetypes. EnTT led on sparse churn and retargeting. The [mixed
-workloads](benchmarks/workloads/) check the totals at every tick and compare
-every final row to an independent model.
+becs recorded the lowest median execution time in **all five main cases**
+in both series on this host. In the first series at 100,000 entities it
+took **19.6% less time than EnTT** for sparse churn and **26.6% less** for
+retargeting. The [mixed workloads](benchmarks/workloads/) check the totals
+at every tick and compare every final row to an independent model.
 
 <p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="assets/speed-workloads-small.svg">
-    <img src="assets/speed-workloads.svg" width="830" alt="Median time over 120 ticks, excluding setup. becs leads at 100k and 1M movement and across 128 archetypes. EnTT leads on sparse changes and relationships.">
+    <img src="assets/speed-workloads.svg" width="830" alt="Median times for 120 ticks, excluding setup. Sparse churn took 48.715 ms for becs and 60.583 ms for EnTT. Retargeting took 153.871 ms for becs and 209.665 ms for EnTT.">
   </picture>
 </p>
 
-These [measurements](benchmarks/results/9106389/) are from a shared Ryzen 7
-9800X3D running Windows 11. The comparison uses Blood 0.0.23, Flecs 4.2.0,
-EnTT 3.15.0 and Bevy ECS 0.18.1. EnTT also had the lowest setup median
-in all five cases.
+These [measurements](benchmarks/results/4686d02/) are from a shared Ryzen 7
+9800X3D running Windows 11 with Blood 0.0.23, Flecs 4.2.0, EnTT 3.15.0 and
+Bevy ECS 0.18.1. The [repeat](benchmarks/results/4686d02/repeat/) used
+the same binaries. Absolute times varied. The million-entity movement
+median for becs was 12.534 ms on the repeat.
+
+Setup and scale matter. In the first [million-entity sparse test](benchmarks/results/4686d02/large/sparse.csv),
+becs and EnTT each won four of eight rounds. Including setup, EnTT had the
+lower median there.
 
 <details>
-<summary>Inspect all 248 samples and reproduce the charts</summary>
+<summary>What improved in the two high-churn scenes?</summary>
 
-The [full report](benchmarks/results/9106389/README.md) includes setup,
+Sparse edits update a pool and its change stamps together. Sparse queries
+skip known misses. Busy targets now keep [ordered blocks of sources](docs/relations.md#reading-busy-targets)
+so a reverse traversal can read neighbors together. Each line in this
+chart connects two runs of the same scene, alternating the starting build.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/speed-churn-small.svg">
+    <img src="assets/speed-churn.svg" width="830" alt="In 16 paired rounds per scene, median execution time fell from 80.764 to 49.048 ms for sparse churn and from 242.756 to 132.899 ms for retargeting.">
+  </picture>
+</p>
+
+These are separate before-and-after runs. The [density tests](examples/probes/README.md#density-and-allocation-costs)
+also report the extra memory used for high fan-in.
+
+</details>
+
+<details>
+<summary>Inspect all 1,904 samples and reproduce the charts</summary>
+
+The [full report](benchmarks/results/4686d02/README.md) includes setup,
 edit and step times, compiler flags, the exact revision and links to the
 raw CSVs. The [movement](benchmarks/reference/README.md) and
 [mixed-workload](benchmarks/workloads/README.md) runners build the
 reference programs on request. The following checks need only Python 3.
 
 ```sh
-python benchmarks/report.py benchmarks/results/9106389
+python benchmarks/series.py --check benchmarks/results/4686d02
+python benchmarks/series.py --check benchmarks/results/4686d02/repeat
 python tools/charts.py --check
 ```
 

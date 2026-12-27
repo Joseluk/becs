@@ -11,15 +11,15 @@ ROOT = ink.ROOT
 sys.path.insert(0, str(ROOT / "benchmarks"))
 import report
 
-REVISION = "9106389"
+REVISION = "4686d02"
 SAMPLES = ROOT / "benchmarks" / "results" / REVISION
 NAMES = {"becs": "becs", "bevy": "Bevy ECS", "flecs": "Flecs", "entt": "EnTT"}
 SCENES = [
     ("movement-100k", "Movement", 100_000, 9),
     ("movement-1m", "Movement", 1_000_000, 5),
     ("fragmented", "128 archetypes", 100_000, 8),
-    ("sparse", "Sparse churn", 100_000, 8),
-    ("relations", "Retargeting", 100_000, 8),
+    ("sparse", "Sparse churn", 100_000, 16),
+    ("relations", "Retargeting", 100_000, 16),
 ]
 TICKS = 120
 BRIGHT = "#ff435a"
@@ -224,6 +224,64 @@ def small_comparison(times):
     return image
 
 
+def churn_panel(image, x, y, name, title):
+    """Keep the original order of every alternating pair. Each panel starts at zero."""
+    rounds, groups = report.read_clients(SAMPLES / "paired", name, 100000, TICKS,
+                                         ("baseline", "becs"))
+    if rounds != 16:
+        raise ValueError(f"{name} requires 16 complete pairs")
+    old, new = ([sample[3] / 1e6 for sample in groups[key]] for key in ("baseline", "becs"))
+    change = 100 * (median(new) / median(old) - 1)
+    image.text(x, y + 42, title, 42, ink.WHITE, "stamp")
+    image.stamp(x + 483, y + 42, f"{change:+.1f}%", 43)
+    step = math.ceil(max(old + new) / 40) * 10
+    axis = 4 * step
+    left, right, bottom = x + 85, x + 677, y + 416
+    for i in range(5):
+        cy = bottom - 72 * i
+        image.text(left - 17, cy + 8, f"{i * step}", 25, MUTED, end=True)
+        line(image, left, cy, right, cy, "#3d3839" if i else "#716363")
+    for i, (a, b) in enumerate(zip(old, new)):
+        cx = left + 18 + i * (right - left - 36) / (rounds - 1)
+        ya, yb = (bottom - 288 * v / axis for v in (a, b))
+        line(image, cx, ya, cx, yb, "#916268", 4)
+        image.body.append(f'<circle cx="{cx:.2f}" cy="{ya:.2f}" r="8" fill="{ink.WHITE}"/>')
+        rect(image, cx - 9, yb - 9, 18, 18, BRIGHT)
+        if i in (0, 3, 7, 11, 15):
+            image.text(cx - 8 * len(str(i + 1)), bottom + 36, str(i + 1), 26, MUTED)
+    image.text(x + 5, y + 98, "ms", 23, MUTED)
+    image.text(x, y + 524, "Before", 30, ink.WHITE)
+    image.text(x + 315, y + 524, f"{median(old):.3f}", 32, ink.WHITE, "stamp", end=True)
+    image.text(x + 380, y + 524, "After", 30, BRIGHT)
+    image.text(x + 677, y + 524, f"{median(new):.3f}", 32, BRIGHT, "stamp", end=True)
+
+
+def churn(small=False):
+    width, height = (760, 1438) if small else (W, 830)
+    image = ink.Image(width, height, "Sixteen pairs of runs on the same host. Median edit plus step times.")
+    if small:
+        image.text(36, 57, "BECS / BEFORE & AFTER", 36, BRIGHT, "stamp")
+        image.text(36, 112, "100k entities / 120 ticks / 1 thread", 27, MUTED)
+        origins = [(36, 166), (36, 768)]
+    else:
+        heading(image, "becs / before & after", "100,000 entities  /  120 ticks  /  1 thread")
+        origins = [(LEFT, 161), (844, 161)]
+        line(image, 796, 158, 796, 704)
+    for (x, y), (name, title) in zip(origins, [("sparse", "Sparse churn"), ("relations", "Retargeting")]):
+        line(image, x, y - 25, x + 677, y - 25)
+        churn_panel(image, x, y, name, title)
+    x = 36 if small else LEFT
+    y = height - 61
+    line(image, x, y - 44, width - x, y - 44)
+    image.body.append(f'<circle cx="{x + 10}" cy="{y}" r="8" fill="{ink.WHITE}"/>')
+    image.text(x + 38, y + 10, "a7a36bd", 29, ink.WHITE)
+    rect(image, x + 207, y - 9, 18, 18, BRIGHT)
+    image.text(x + 244, y + 10, REVISION, 29, BRIGHT)
+    note = "Median ms / 16 pairs" if small else "Median milliseconds  /  16 pairs  /  setup excluded"
+    image.text(width - x, y + 10, note, 24 if small else 28, MUTED, end=True)
+    return image
+
+
 def figures():
     data = medians()
     return {
@@ -231,6 +289,8 @@ def figures():
         "speed-workloads.svg": comparison(data),
         "speed-movement-small.svg": small_motion(data["movement-1m"]),
         "speed-workloads-small.svg": small_comparison(data),
+        "speed-churn.svg": churn(),
+        "speed-churn-small.svg": churn(small=True),
     }
 
 

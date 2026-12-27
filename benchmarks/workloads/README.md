@@ -154,4 +154,9 @@ and [notices](../../THIRD-PARTY-NOTICES.md).
   and updates filtered table batches of up to 1024 words.
 
 The clients share the logical work. Their table migrations, change tracking,
-index structures, allocation policies and iteration orders differ.
+index structures, allocation policies and iteration orders differ. In
+particular, the reverse traversal checks membership and values. It
+does not require stable neighbor order. becs tests that separately with
+a [seeded order model](../../pkg/becs/relation/sources_tests.blood). The
+[density probe](../../examples/probes/README.md#density-and-allocation-costs)
+measures several levels of sparsity and fan-in with a fixed entity count.

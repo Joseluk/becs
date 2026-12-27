@@ -14,7 +14,7 @@ as the original artwork, and stores the screen offsets in self-contained
 SVGs. There is no JavaScript, runtime server, graphics API or external font
 request. The README selects a static picture for readers who prefer
 reduced motion. This small illustrated scene is separate from the
-[one-million-entity benchmark](../../benchmarks/results/9106389/).
+[one-million-entity benchmark](../../benchmarks/results/4686d02/).
 
 ## Reproduce
 

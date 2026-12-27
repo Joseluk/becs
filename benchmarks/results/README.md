@@ -1,4 +1,12 @@
-# Movement measurements
+# ECS measurements
+
+The [high-churn comparison](4686d02/README.md) includes two complete
+series of 952 checked samples. It separates setup, edits and traversal,
+varies the population and component density, and measures the memory
+cost of ordered reverse links. Audit the first series offline with
+`python benchmarks/series.py --check benchmarks/results/4686d02`.
+
+## Earlier measurements
 
 See [9106389](9106389/README.md) for all four workloads after sparse storage
 and access improvements. [975b178](975b178/README.md) introduced sparse

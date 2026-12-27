@@ -33,8 +33,13 @@ examples and behavior tests.
 * [Query probes](../examples/probes/README.md) compare before and after the
   planner changes. [Multi-library workloads](../benchmarks/workloads/README.md)
   compare every final row in sparse, relationship and fragmented scenes.
-  The [sample archive](../benchmarks/results/975b178/README.md) includes
+  The [sample archive](../benchmarks/results/4686d02/README.md) includes
   paired timings and a second run with the same executables.
+* [High churn](../examples/probes/README.md#density-and-allocation-costs)
+  varies score coverage and incoming links per target. The runner checks
+  weighted sums and visits, separates setup, edits and traversal, and
+  reports allocation volume and peak resident memory. Test packed order
+  across block boundaries with `blood test --release --seeds 64 -k "packed retargeting"`.
 * The [platform scripts](../CONTRIBUTING.md#platform-checks) cover WebAssembly,
   the Android arm64 export and Apple's SDKs. Linking, simulator testing and
   physical-device measurements are separate checks.
@@ -45,10 +50,10 @@ examples and behavior tests.
    iPhone and Android hardware. Verify exported call boundaries, cold start,
    teardown, memory pressure and identical integer outputs. Record device,
    OS, toolchain and exact commands.
-2. **High-churn performance.** Compare alternatives on the checked sparse
-   and directed-link workloads at several densities. Preserve insertion order,
-   compare memory as well as time, and report setup separately. Keep the
-   zero-allocation checks for the dense and sparse steady-state paths.
+2. **Long-running churn.** Measure uneven target popularity, mixed relation
+   keys and repeated growth and shrinkage on memory-constrained hosts.
+   Record tail latency of edits that allocate a block or merge neighbors.
+   Keep the order, memory and zero-allocation checks for warmed paths.
 3. **Change propagation.** Measure the cost of advancing external projections
    with many independent readers. Validate complete recovery after history
    overrun, retargeting and replay across schema revisions.
