@@ -97,8 +97,9 @@ total step time in nanoseconds. See the [build notes](CONTRIBUTING.md#build-and-
 
 ### Move two coordinates
 
-Add `Dep { name: "becs" }` to a package in the same workspace as `pkg/becs`.
-This example is compiled and tested as a separate consumer in CI.
+Add `Dep { name: "becs" }` to a package in the same workspace as `pkg/becs`,
+or [install from Git](#install-from-git). CI compiles this example in a
+separate project with no host capabilities.
 
 ```blood
 namespace demo
@@ -144,6 +145,38 @@ field. For compact representations, use a custom codec or
 [borrow the packed columns](docs/queries.md). Serial schedules live in
 `becs`. For [parallel stages](docs/schedule.md#parallel-reads-and-ordered-edits),
 add the optional [becs_tasks](pkg/becs_tasks/) adapter.
+
+### Install from Git
+
+This development revision is pinned so the example keeps working as the API
+evolves. In a new directory, save the example above as `demo_tests.blood`
+alongside the following `package.blood`.
+
+```blood
+Package {
+    name: "demo"
+    src: "."
+    deps: [
+        Dep {
+            name: "becs"
+            source: .Git {
+                url: "https://github.com/Joseluk/becs.git"
+                rev: "ac9fbd7c2043cede25c5237c2ba5c1225a2a68f3"
+                path: "pkg/becs"
+            }
+        }
+    ]
+    caps: []
+}
+```
+
+```sh
+blood pkg lock
+blood test --release
+```
+
+Commit the generated lockfile with your application. For an example that
+grants scheduler access to just the adapter, see [parallel execution](docs/schedule.md#installing-the-adapter).
 
 ## Platforms
 

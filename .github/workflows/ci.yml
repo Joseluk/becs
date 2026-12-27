@@ -28,6 +28,7 @@ jobs:
       - run: blood lint
       - run: blood test --release
       - run: python3 tools/check_api.py
+      - run: python3 tools/check_install.py
       - name: Verify the illustrated README against the recorded data and live ECS
         run: |
           mkdir -p target

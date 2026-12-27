@@ -115,6 +115,30 @@ different components from a single cached query. It puts batch iteration in
 a free function so that the capturing callback is outside the trait method,
 as required by Blood 0.0.23.
 
+## Installing the adapter
+
+In the becs workspace, add `Dep { name: "becs_tasks", caps: [.Scheduler] }`
+alongside the core dependency. For Git consumers, add this entry to the
+`deps` in the [pinned core manifest](../README.md#install-from-git) and set
+the application package's `caps` to `[.Scheduler]`. Use the same revision for
+both paths.
+
+```blood
+Dep {
+    name: "becs_tasks"
+    source: .Git {
+        url: "https://github.com/Joseluk/becs.git"
+        rev: "ac9fbd7c2043cede25c5237c2ba5c1225a2a68f3"
+        path: "pkg/becs_tasks"
+    }
+    caps: [.Scheduler]
+}
+```
+
+Run `blood pkg lock` after updating the dependencies. The
+[consumer test](../examples/lifecycle/stage_tests.blood) compares serialized
+worlds after running the same systems through the serial and pooled paths.
+
 ## External execution
 
 Iterate `0..plan.stage_count()` and read each `plan.stage(i)`. Finish all

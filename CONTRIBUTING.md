@@ -21,6 +21,12 @@ identity fields, invalidated records, conflicting edits and escaping batch views
 The [comparison instructions](benchmarks/reference/README.md) cover the scalar
 models and optional external clients.
 
+Run `python tools/check_install.py` after committing to check a fresh Git
+installation at local HEAD. This fetches the committed packages into two
+temporary projects. One uses the capability-free core, the other explicitly
+grants the scheduler to `becs_tasks`. With `--remote`, HEAD must also be
+available on the public origin.
+
 ## Platform checks
 
 * `sh tools/check-portable.sh` on Linux builds a native library and both WebAssembly
