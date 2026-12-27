@@ -1,0 +1,71 @@
+namespace becs
+
+priv fn new_template(mut w: World) -> Entity {
+    let .Some(e) = w.prefab() else {
+        assert false
+        return Entity { slot: 0, version: 0 }
+    }
+    e
+}
+
+test "tree instantiation copies only selected internal links and returns a stable mapping" {
+    let w = World.new()
+    let parent = w.relation(.Tree)
+    let other = w.relation(.Many)
+    let value = w.register(.Table)
+    let rare = w.register(.Sparse)
+    let root = new_template(mut w)
+    let a = new_template(mut w)
+    let b = new_template(mut w)
+    let c = new_template(mut w)
+    let outside = spawn_one(mut w)
+    assert w.link(root, parent, outside) && w.link(a, parent, root)
+    assert w.link(c, parent, a) && w.link(b, parent, root)
+    assert w.link(root, other, outside) && w.link(c, other, root)
+    assert w.set(root, value, 9) && w.set(a, rare, 18)
+    let plain = w.query(Filter.new().with(value))
+    let .Some(copies) = w.instantiate_tree(root, parent) else {
+        assert false
+        return
+    }
+    let templates: Vec<Entity> = [root, a, b, c]
+    assert copies.len() == 4 && w.count(plain) == 1
+    for i in 0..copies.len() {
+        let item = copies[i]
+        assert item.template == templates[i] && !w.is_prefab(item.entity)
+        assert w.alive(item.entity) && item.entity != item.template
+    }
+    let first = copies[0].entity
+    assert w.target(first, parent).is_none() && w.out_degree(first) == 0
+    assert w.target(copies[1].entity, parent) == .Some(first)
+    assert w.target(copies[2].entity, parent) == .Some(first)
+    assert w.target(copies[3].entity, parent) == .Some(copies[1].entity)
+    assert w.out_degree(copies[3].entity) == 1
+    assert w.find_up(copies[3].entity, parent, value) == .Some(first)
+    assert w.set(a, rare, 30) && w.get(copies[1].entity, rare) == .Some(18)
+    assert w.despawn_tree(root, parent) == 4 && w.alive(first)
+    assert w.despawn_tree(first, parent) == 4 && w.len() == 1
+    assert w.alive(outside)
+}
+
+test "tree instantiation rejects invalid or oversized subtrees without allocating partial copies" {
+    let w = World.with_limit(5)
+    let parent = w.relation(.Tree)
+    let bad = w.relation(.Exclusive)
+    let a = new_template(mut w)
+    let b = new_template(mut w)
+    let c = new_template(mut w)
+    assert w.link(b, parent, a) && w.link(c, parent, b)
+    let bytes = w.checkpoint(9, CheckpointLimits {})?
+    assert w.instantiate_tree(a, parent).is_none()
+    assert w.instantiate_tree(a, bad).is_none()
+    assert w.checkpoint(9, CheckpointLimits {})? == bytes
+    assert w.despawn(c) && w.despawn(b)
+    let regular = spawn_one(mut w)
+    assert w.link(regular, parent, a)
+    let before = w.checkpoint(9, CheckpointLimits {})?
+    assert w.instantiate_tree(a, parent).is_none()
+    assert w.instantiate_tree(regular, parent).is_none()
+    assert w.instantiate_tree(b, parent).is_none()
+    assert w.checkpoint(9, CheckpointLimits {})? == before
+}

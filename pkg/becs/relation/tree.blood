@@ -1,0 +1,81 @@
+namespace becs
+
+/// A visit relative to the selected root, which has depth zero and no parent.
+@derive(Copy, Eq, Show)
+pub struct TreeNode {
+    pub entity: Entity
+    pub parent: Option<Entity>
+    pub depth: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Visit { Continue, SkipChildren, Stop }
+
+/// Reusable breadth-first traversal. Keep at most two adjacent levels.
+pub struct TreeWalk {
+    priv level: Vec<TreeNode>
+    priv next: Vec<TreeNode>
+}
+
+pub fn TreeWalk.new() -> TreeWalk { TreeWalk { level: [], next: [] } }
+
+/// Visit each parent before its children, preserving sibling insertion order.
+/// A stale root or non-tree relation visits nothing. Includes the selected root.
+pub fn TreeWalk.visit(
+    mut walk: TreeWalk, w: World, root: Entity, parent: Relation, visit: TreeNode -> Visit
+) -> u64 {
+    walk.level.clear()
+    walk.next.clear()
+    if parent.kind != .Tree || !w.alive(root) || !registered(w.graph, parent) { return 0 }
+    walk.level.push(TreeNode { entity: root, parent: .None, depth: 0 })
+    let count = 0u64
+    while !walk.level.is_empty() {
+        for i in 0..walk.level.len() {
+            let node = walk.level[i]
+            count += 1
+            match visit(node) {
+                .Stop => return count,
+                .SkipChildren => continue,
+                .Continue => (),
+            }
+            w.each_source(parent, node.entity) { child =>
+                walk.next.push(TreeNode {
+                    entity: child, parent: .Some(node.entity), depth: node.depth + 1
+                })
+            }
+        }
+        walk.level.clear()
+        std.mem.swap(mut walk.level, mut walk.next)
+    }
+    count
+}
+
+/// Visit a tree once. Use TreeWalk to retain the level buffers between calls.
+pub fn World.walk_tree(w: World, root: Entity, parent: Relation, visit: TreeNode -> Visit) -> u64 {
+    let walk = TreeWalk.new()
+    walk.visit(w, root, parent, visit)
+}
+
+/// Return the nearest entity with this key, checking the source itself
+/// before walking up the selected tree. There is no implicit inheritance.
+pub fn World.find_up(w: World, e: Entity, parent: Relation, key: Component) -> Option<Entity> {
+    if parent.kind != .Tree || !registered(w.graph, parent) || !known(w, key) { return .None }
+    let current = e
+    while w.alive(current) {
+        if w.has(current, key) { return .Some(current) }
+        let .Some(next) = w.target(current, parent) else { break }
+        current = next
+    }
+    .None
+}
+
+/// Strict ancestry in one tree. An entity is never its own descendant.
+pub fn World.is_descendant(w: World, e: Entity, parent: Relation, ancestor: Entity) -> bool {
+    if parent.kind != .Tree || !w.alive(e) || !w.alive(ancestor) { return false }
+    let current = e
+    while w.target(current, parent) is .Some(next) {
+        if next == ancestor { return true }
+        current = next
+    }
+    false
+}

@@ -99,8 +99,8 @@ The library is in development. Its API can change before a release.
 | Find and update matches | [Dense and sparse batches, alternatives, changes and canonical order](docs/queries.md) | [Selective query workloads](examples/probes/README.md) |
 | Keep an external index current | [Bounded removal history and independent cursors](docs/removals.md) | [Projection](examples/lifecycle/projection_tests.blood) |
 | Schedule work | [Access declarations, barriers, serial and pooled execution](docs/schedule.md) | [Pooled consumer](examples/lifecycle/stage_tests.blood) |
-| Connect entities | [Multiple targets, exclusive links, acyclic parents and reverse lookup](docs/relations.md) | [Graph model](pkg/becs/relation/relation_tests.blood) |
-| Instantiate defaults | [Independent prefab copies](docs/prefabs.md) | [Prefab tests](pkg/becs/prefab_tests.blood) |
+| Connect entities | [Multiple targets, exclusive links, tree walks and reverse lookup](docs/relations.md) | [Graph model](pkg/becs/relation/relation_tests.blood) |
+| Instantiate defaults | [Independent prefab and subtree copies](docs/prefabs.md) | [Subtree tests](pkg/becs/prefab_tree_tests.blood) |
 | Defer edits or rewind | [Command buffers and in-memory snapshots](docs/replay.md) | [Movement replay](examples/movement/replay_tests.blood) |
 | Save and exchange state | [Bounded, versioned binary checkpoints](docs/checkpoints.md) | [Native and WebAssembly exchange](examples/checkpoint/exchange.py) |
 | Manage capacity | [Inspect, trim, compact and prune](docs/memory.md) | [Unload and refill](examples/probes/memory.blood) |

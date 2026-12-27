@@ -1,0 +1,101 @@
+namespace becs
+
+@budget(max_heap_allocs: 0)
+priv fn warm_walk(mut walk: TreeWalk, w: World, root: Entity, parent: Relation) -> u64 {
+    walk.visit(w, root, parent) { _ => .Continue }
+}
+
+test "tree walks preserve sibling order, prune branches and reuse storage after a stop" {
+    let w = World.new()
+    let parent = w.relation(.Tree)
+    let other = w.relation(.Tree)
+    let root = spawn_one(mut w)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let d = spawn_one(mut w)
+    let e = spawn_one(mut w)
+    assert w.link(a, parent, root) && w.link(b, parent, root)
+    assert w.link(d, parent, a) && w.link(c, parent, a) && w.link(e, parent, b)
+    assert w.link(c, other, root)
+    let walk = TreeWalk.new()
+    let first = Vec.new<TreeNode>()
+    let total = walk.visit(w, root, parent) { node =>
+        first.push(node)
+        Visit.Continue
+    }
+    assert total == 6
+    assert first[0] == TreeNode { entity: root, parent: .None, depth: 0 }
+    assert first[1].entity == a && first[2].entity == b
+    assert first[3] == TreeNode { entity: d, parent: .Some(a), depth: 2 }
+    assert first[4].entity == c && first[5].entity == e
+    assert walk.visit(w, root, parent) { _ => .Continue } == total
+    assert warm_walk(mut walk, w, root, parent) == total
+    let subset = Vec.new<Entity>()
+    let count = walk.visit(w, root, parent) { node =>
+        subset.push(node.entity)
+        if node.entity == a { Visit.SkipChildren } else { Visit.Continue }
+    }
+    assert count == 4 && subset[3] == e && !subset.contains(c) && !subset.contains(d)
+    assert walk.visit(w, root, parent) { node =>
+        if node.entity == b { Visit.Stop } else { Visit.Continue }
+    } == 3
+    assert walk.visit(w, a, parent) { _ => .Continue } == 3
+    assert w.unlink(a, parent, root) && w.link(a, parent, root)
+    let reordered = Vec.new<Entity>()
+    assert w.walk_tree(root, parent) { node =>
+        reordered.push(node.entity)
+        Visit.Continue
+    } == total
+    let expected: Vec<Entity> = [root, b, a, e, d, c]
+    assert reordered == expected
+    assert w.despawn(root)
+    assert walk.visit(w, root, parent) { _ => .Continue } == 0
+}
+
+test "upward search uses the nearest owner and rejects non-tree and stale inputs" {
+    let w = World.new()
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let c = spawn_one(mut w)
+    let parent = w.relation(.Tree)
+    let cycle = w.relation(.Exclusive)
+    let option = w.register(.Sparse)
+    assert w.link(c, parent, b) && w.link(b, parent, a)
+    assert w.is_descendant(c, parent, a) && w.is_descendant(b, parent, a)
+    assert !w.is_descendant(a, parent, a) && !w.is_descendant(a, parent, c)
+    assert w.find_up(c, parent, option).is_none()
+    assert w.set(a, option, 1)
+    assert w.find_up(c, parent, option) == .Some(a)
+    assert w.set(b, option, 2)
+    assert w.find_up(c, parent, option) == .Some(b)
+    assert w.set(c, option, 3) && w.find_up(c, parent, option) == .Some(c)
+    assert w.link(a, cycle, b) && w.link(b, cycle, a)
+    assert w.walk_tree(a, cycle) { _ => .Continue } == 0
+    assert !w.is_descendant(b, cycle, a) && w.find_up(c, cycle, option).is_none()
+    assert w.despawn(b)
+    assert !w.is_descendant(c, parent, a) && w.find_up(b, parent, option).is_none()
+    let next = spawn_one(mut w)
+    assert next.index() == b.index() && !w.is_descendant(c, parent, next)
+}
+
+test "a deep walk and nearest-owner search do not use recursion" {
+    let w = World.new()
+    let r = w.relation(.Tree)
+    let root = spawn_one(mut w)
+    let flag = w.register_words(.Table, 0)
+    assert w.add(root, flag)
+    let last = root
+    for _ in 0..8192 {
+        let child = spawn_one(mut w)
+        assert w.link(child, r, last)
+        last = child
+    }
+    let depth = 0u64
+    let count = w.walk_tree(root, r) { node =>
+        depth = node.depth
+        Visit.Continue
+    }
+    assert count == 8193 && depth == 8192
+    assert w.find_up(last, r, flag) == .Some(root)
+}

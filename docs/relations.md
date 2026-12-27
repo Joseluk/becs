@@ -37,6 +37,28 @@ links to other targets. `unrelated(key)` requires no outgoing links of that
 kind. Once a target is deleted, excluding its old handle allows every source,
 including entities linked to a new generation of the same slot.
 
+## Parent-first traversal
+
+`world.walk_tree(root, parent) { node => ... }` visits the selected root,
+then each level in sibling insertion order. Each `TreeNode` has an entity,
+an optional parent and a depth. The selected root starts at depth zero with
+no parent, even if it is part of a larger tree. Return `.Continue`,
+`.SkipChildren` to prune that branch, or `.Stop` to finish immediately.
+The return value counts nodes passed to the callback. Walking a stale root
+or a non-tree relation visits nothing. Traversal follows explicit links,
+including any templates.
+
+For repeated passes, keep a `becs.TreeWalk.new()` and call
+`walk.visit(world, root, parent)` with the same callback. The walker reuses
+two level buffers. The [tree tests](../pkg/becs/relation/tree_tests.blood)
+exercise early termination, the allocation budget for a warmed walk and a
+chain of depth 8192.
+
+`world.is_descendant(e, parent, ancestor)` checks strict ancestry.
+`world.find_up(e, parent, key)` returns the nearest owner of a component,
+starting with `e` and walking to the root. Read its data through the
+ordinary APIs. Neither operation copies the component or changes a query.
+
 ## Removal and costs
 
 `despawn(e)` detaches incoming and outgoing links. Neighbors survive.

@@ -1,0 +1,52 @@
+namespace becs
+
+/// One template-to-instance mapping, emitted in parent-first order.
+@derive(Copy, Eq, Show)
+pub struct Instance {
+    pub template: Entity
+    pub entity: Entity
+}
+
+@derive(Copy)
+priv struct PendingInstance {
+    template: Entity
+    parent: u64
+}
+
+/// Copy a complete hierarchy of prefabs. Only internal edges of the selected
+/// tree are recreated. Validate template membership and capacity before any
+/// change. The first mapping is the new root.
+pub fn World.instantiate_tree(mut w: World, root: Entity, parent: Relation) -> Option<Vec<Instance>> {
+    if parent.kind != .Tree || !registered(w.graph, parent) || !w.is_prefab(root) { return .None }
+    let available = w.remaining()
+    if available == 0 { return .None }
+    let pending: Vec<PendingInstance> = [PendingInstance { template: root, parent: 0 }]
+    let i = 0u64
+    while i < pending.len() {
+        let template = pending[i].template
+        let valid = true
+        w.each_source(parent, template) { child =>
+            if valid && pending.len() < available && w.is_prefab(child) {
+                pending.push(PendingInstance { template: child, parent: i })
+            } else {
+                valid = false
+            }
+        }
+        if !valid { return .None }
+        i += 1
+    }
+    let created = Vec.with_capacity<Instance>(pending.len())
+    for item in pending {
+        let .Some(e) = w.instantiate(item.template) else {
+            // The complete tree was validated before the first allocation.
+            assert false
+            return .None
+        }
+        if !created.is_empty() {
+            let linked = w.link(e, parent, created[item.parent].entity)
+            assert linked
+        }
+        created.push(Instance { template: item.template, entity: e })
+    }
+    .Some(move created)
+}
