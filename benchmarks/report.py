@@ -55,7 +55,7 @@ def summary(values):
     return f"{median(values):.3f} [{min(values):.3f}, {max(values):.3f}]"
 
 
-def clients(folder, name, n, ticks):
+def read_clients(folder, name, n, ticks):
     moving = name.startswith("movement-")
     columns = MOVEMENT_COLUMNS if moving else WORKLOAD_COLUMNS
     rows = read(folder / f"{name}.csv", columns)
@@ -73,6 +73,11 @@ def clients(folder, name, n, ticks):
         if got != expected or (name == "fragmented" and edit):
             raise ValueError(f"{name}: result mismatch in row {i + 1}")
         results[row["program"]].append((setup, edit, step, edit + step))
+    return rounds, results
+
+
+def clients(folder, name, n, ticks):
+    rounds, results = read_clients(folder, name, n, ticks)
     print(f"{name}  N={n} T={ticks}  {rounds} rounds  ms, median [min, max]")
     print("program    setup    edits    steps    edits + steps")
     for program, samples in results.items():
