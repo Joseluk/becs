@@ -13,7 +13,9 @@ priv struct SourceBlock {
     next: u64 = 0
     live: u64 = 0
     relation: Relation
-    uniform: bool = true
+    // Bits for live rows using another key. Only those need an edge
+    // lookup when a visitor asks for a different relation.
+    other: u64 = 0
     used: u8 = 0
 }
 
@@ -51,6 +53,7 @@ priv fn close_block(mut b: SourceBlocks, id: u64) {
     if block.prev != 0 { b.blocks[block.prev - 1].next = block.next }
     if block.next != 0 { b.blocks[block.next - 1].prev = block.prev }
     b.blocks[id - 1].live = 0
+    b.blocks[id - 1].other = 0
     b.blocks[id - 1].used = 0
     b.blocks[id - 1].next = b.free
     b.free = id
@@ -60,8 +63,9 @@ priv fn close_block(mut b: SourceBlocks, id: u64) {
 @inline(always)
 priv fn write_source(mut b: SourceBlocks, row: u64, id: u64, pair: Pair) {
     let i = row / 64
-    if b.blocks[i].relation != pair.relation { b.blocks[i].uniform = false }
-    b.blocks[i].live = b.blocks[i].live | (1u64 << (row % 64))
+    let bit = 1u64 << (row % 64)
+    if b.blocks[i].relation != pair.relation { b.blocks[i].other = b.blocks[i].other | bit }
+    b.blocks[i].live = b.blocks[i].live | bit
     b.blocks[i].used += 1
     b.ids[row] = id
     b.members[row] = pair.source
@@ -148,6 +152,13 @@ priv fn following_source(b: SourceBlocks, edge: Edge) -> u64 {
 }
 
 @inline(always)
+priv fn set_remaining(mut block: SourceBlock, live: u64) {
+    block.live = live
+    block.other = block.other & live
+    block.used -= 1
+}
+
+@inline(always)
 priv fn detach_source(mut g: Graph, edge: Edge) {
     if edge.prev_in < IN_BLOCK {
         detach(mut g.incoming, mut g.edges, edge.pair.target, edge.prev_in, edge.next_in, true)
@@ -156,8 +167,8 @@ priv fn detach_source(mut g: Graph, edge: Edge) {
     let row = edge.prev_in - IN_BLOCK
     let i = row / 64
     let target = edge.pair.target
-    g.sources.blocks[i].live = g.sources.blocks[i].live ^ (1u64 << (row % 64))
-    g.sources.blocks[i].used -= 1
+    let live = g.sources.blocks[i].live ^ (1u64 << (row % 64))
+    set_remaining(mut g.sources.blocks[i], live)
     let remaining = g.sources.blocks[i].used
     let direct = target.slot.to_u64() - 1
     if remaining != 0 && remaining != 16 && direct < g.incoming.direct.len() {
@@ -181,8 +192,8 @@ priv fn detach_source(mut g: Graph, edge: Edge) {
 
 @inline
 priv fn matching_sources(g: Graph, base: u64, block: SourceBlock, r: Relation) -> u64 {
-    if block.uniform { return if block.relation == r { block.live } else { 0 } }
-    let bits = block.live
+    if block.relation == r { return block.live ^ block.other }
+    let bits = block.other
     let matches = 0u64
     while bits != 0 {
         let i = bits.trailing_zeros()
@@ -230,8 +241,7 @@ priv fn move_between_blocks(mut g: Graph, a: Anchor, pair: Pair, previous: Entit
     let free = g.sources.blocks[dest.last - 1].live.leading_zeros()
     if free == 0 || live == 0 || g.sources.blocks[block].used == 17 { return false }
     let next = dest.last * 64 - free
-    g.sources.blocks[block].live = live
-    g.sources.blocks[block].used -= 1
+    set_remaining(mut g.sources.blocks[block], live)
     g.incoming.direct[from].chain.count -= 1
     g.incoming.direct[to].chain.count += 1
     write_source(mut g.sources, next, a.chain.first, pair)

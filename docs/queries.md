@@ -105,11 +105,20 @@ let n = w.update_sparse(q, counter, 64) { ids, mut values =>
 `update_sparse` lends the words exclusively. Both group contiguous matches
 and return the number of entities visited. If all live tables qualify and
 the only row term is a sparse inclusion or exclusion, the packed driver
-tests membership directly. This decision is repeated on each invocation,
-including after a template appears or a table empties. Records still have `key.width()`
-words each. A sparse tag works on reads with an empty word slice. Dense
+tests membership directly. A second pool containing every live entity or
+none at all resolves this test once for the entire pass. This decision is
+repeated on each invocation, including after a template appears or a table
+empties. Records still have `key.width()` words each. A sparse tag works on
+reads with an empty word slice. Dense
 keys, zero size and tag writes visit nothing. The [sparse batch tests](../pkg/becs/query/sparse_tests.blood)
 exercise compaction, change cursors, pairs and the allocation budget.
+
+The batch size is an upper bound. A single isolated match produces a
+one-row callback. The scan can skip a row it already found to be missing
+at the end of a run. At the requested batch limit, it resumes on the
+first untested row. The [span tests](../pkg/becs/query/sparse_span_tests.blood)
+verify these boundaries for reads and writes, including singleton changes
+on opposite sides of a version block.
 
 ## Order
 

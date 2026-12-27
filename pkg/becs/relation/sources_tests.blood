@@ -22,7 +22,7 @@ test "busy targets keep source order across holes, reuse and mixed keys" {
     for i in 0u64..321 {
         let e = spawn_one(mut w)
         ids.push(e)
-        if i % 2 == 0 { assert w.add(e, tag) }
+        if i % 3 != 0 { assert w.add(e, tag) }
         assert w.link(e, follows, a)
         if i == 62 || i == 63 || i == 64 { verify_sources(w, follows, a, ids) }
     }
@@ -38,11 +38,20 @@ test "busy targets keep source order across holes, reuse and mixed keys" {
         } else {
             assert w.link(e, follows, a)
             survivors.push(e)
-            if i % 2 == 0 { tagged.push(e) }
+            if i % 3 != 0 { tagged.push(e) }
         }
     }
     verify_sources(w, follows, a, survivors)
     verify_sources(w, follows, b, moved)
+    let .Some(plan) = w.queries.get_view(q.handle) else {
+        assert false
+        return
+    }
+    let .Incoming { target, relation } = candidates(w, plan, table_rows(w, plan)) else {
+        assert false
+        return
+    }
+    assert target == a && relation == follows
     assert w.count(q) == tagged.len() && w.ordered(q) == tagged
     let reverse = Vec.new<Entity>()
     let end = moved.len()
@@ -162,6 +171,62 @@ test "sparse source blocks merge, shrink to links and return to the free list" {
     assert w.stats().source_blocks == 0 && w.stats().source_block_slots == 3
     w.trim_empty()
     assert w.stats().source_block_slots == 0
+}
+
+test "a reused tail row never inherits the previous relation mask" {
+    let w = World.new()
+    let a = w.relation(.Many)
+    let b = w.relation(.Many)
+    let c = w.relation(.Tree)
+    let target = spawn_one(mut w)
+    let ids = Vec.new<Entity>()
+    for _ in 0..75 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.link(e, a, target)
+    }
+    let tail = spawn_one(mut w)
+    assert w.link(tail, b, target) && w.link(ids[0], c, target)
+    assert w.each_source(b, target) { e => assert e == tail } == 1
+    assert w.each_source(c, target) { e => assert e == ids[0] } == 1
+    assert w.unlink(ids[0], c, target) && w.unlink(tail, b, target)
+    assert w.link(tail, a, target)
+    ids.push(tail)
+    verify_sources(w, a, target, ids)
+    assert w.each_source(b, target) { _ => assert false } == 0
+    assert w.each_source(c, target) { _ => assert false } == 0
+}
+
+test "a retargeted source keeps its new destination through a block merge and demotion" {
+    let w = World.new()
+    let owner = w.relation(.Exclusive)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let ids = Vec.new<Entity>()
+    for i in 0u64..129 {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        if i < 64 { assert w.link(e, owner, a) } else { assert w.link(e, owner, b) }
+    }
+    let moved = ids[63]
+    assert w.link(moved, owner, b)
+    assert w.in_degree(a) == 63 && w.in_degree(b) == 66
+    for i in 64u64..112 { assert w.unlink(ids[i], owner, b) }
+    assert w.stats().source_blocks == 2 && w.in_degree(b) == 18
+    let image = w.checkpoint(9, CheckpointLimits {})?
+    let copy = World.from_checkpoint(image, 9, CheckpointLimits {})?
+    assert copy.checkpoint(9, CheckpointLimits {})? == image
+    assert copy.target(moved, owner) == .Some(b)
+    for i in 112u64..114 { assert w.unlink(ids[i], owner, b) }
+    assert w.stats().source_blocks == 1 && w.in_degree(b) == 16
+    let tail = Vec.new<Entity>()
+    for i in 114u64..129 { tail.push(ids[i]) }
+    tail.push(moved)
+    verify_sources(w, owner, b, tail)
+    assert w.target(moved, owner) == .Some(b)
+    assert w.has_pair(moved, owner, b) && !w.has_pair(moved, owner, a)
+    assert w.each_target(moved, owner) { target => assert target == b } == 1
+    assert w.unlink(moved, owner, b) && w.in_degree(b) == 15
 }
 
 test "direct targets retain the last generation and report only actual replacements" {

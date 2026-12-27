@@ -23,7 +23,10 @@ priv fn slide_sources(mut g: Graph, base: u64, bits: u64, start: u64) -> u64 {
 priv fn squeeze_block(mut g: Graph, id: u64) -> u64 {
     let base = (id - 1) * 64
     let bits = g.sources.blocks[id - 1].live
+    let first = g.sources.ids[base + bits.trailing_zeros()]
+    g.sources.blocks[id - 1].relation = g.edges[first - 1].pair.relation
     g.sources.blocks[id - 1].live = 0
+    g.sources.blocks[id - 1].other = 0
     g.sources.blocks[id - 1].used = 0
     slide_sources(mut g, base, bits, base)
 }

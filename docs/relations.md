@@ -84,9 +84,10 @@ validation may walk up to the depth of the proposed parent.
 
 The first 63 incoming links use the fields in the edges themselves. At 64,
 the target switches to blocks of 64 source handles and edge IDs. The same
-blocks serve every key for that target. A uniform block can select or reject
-all its live rows with one key comparison. Mixed blocks check individual
-keys. A bit mask skips holes in insertion order. Traversal allocates nothing.
+blocks serve every key for that target. Each block records one key and a
+mask of exceptions. The recorded key selects all its live rows directly.
+Other queries inspect only the exceptions. A second bit mask skips holes
+in insertion order. Traversal allocates nothing.
 
 Moving a source between two established blocks clears one bit and appends
 at the tail. It never fills an interior hole with a newer neighbor. A block
