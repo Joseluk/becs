@@ -10,6 +10,42 @@ priv fn verify_sources(w: World, r: Relation, target: Entity, expected: Vec<Enti
     assert i == n && n == expected.len()
 }
 
+@budget(max_heap_allocs: 0)
+priv fn move_tail(mut w: World, r: Relation, tail: Entity, a: Entity, b: Entity) {
+    for _ in 0..1024 {
+        assert w.link(tail, r, b) && w.target(tail, r) == .Some(b)
+        assert w.in_degree(a) == 96 && w.in_degree(b) == 97
+        assert w.link(tail, r, a) && w.target(tail, r) == .Some(a)
+        assert w.in_degree(a) == 97 && w.in_degree(b) == 96
+    }
+}
+
+test "retargeting a tail between populated blocks reuses storage and a warmed log" {
+    let w = World.new()
+    let r = w.relation(.Exclusive)
+    let a = spawn_one(mut w)
+    let b = spawn_one(mut w)
+    let left = Vec.new<Entity>()
+    let right = Vec.new<Entity>()
+    for _ in 0..96 {
+        let x = spawn_one(mut w)
+        let y = spawn_one(mut w)
+        assert w.link(x, r, a) && w.link(y, r, b)
+        left.push(x)
+        right.push(y)
+    }
+    let tail = spawn_one(mut w)
+    left.push(tail)
+    assert w.link(tail, r, a)
+    assert w.track_removals(2).is_some()
+    assert w.link(tail, r, b) && w.link(tail, r, a)
+    let before = w.stats()
+    move_tail(mut w, r, tail, a, b)
+    assert w.stats() == before
+    verify_sources(w, r, a, left)
+    verify_sources(w, r, b, right)
+}
+
 test "busy targets keep source order across holes, reuse and mixed keys" {
     let w = World.new()
     let a = spawn_one(mut w)
