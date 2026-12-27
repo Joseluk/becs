@@ -132,7 +132,7 @@ priv fn set_entry(mut pool: Sparse, e: Entity, entry: u32) {
 
 // An insert, a swap and a removal already know whether the slot was
 // occupied. In the direct directory they need no second membership test.
-@inline
+@inline(always)
 priv fn add_entry(mut pool: Sparse, e: Entity, entry: u32) {
     let index = e.slot.to_u64() - 1
     let page = index / PAGE_SIZE
@@ -144,7 +144,7 @@ priv fn add_entry(mut pool: Sparse, e: Entity, entry: u32) {
     }
 }
 
-@inline
+@inline(always)
 priv fn move_entry(mut pool: Sparse, e: Entity, entry: u32) {
     let index = e.slot.to_u64() - 1
     let page = index / PAGE_SIZE
@@ -155,7 +155,7 @@ priv fn move_entry(mut pool: Sparse, e: Entity, entry: u32) {
     }
 }
 
-@inline
+@inline(always)
 priv fn remove_entry(mut pool: Sparse, e: Entity) {
     let index = e.slot.to_u64() - 1
     let page = index / PAGE_SIZE
@@ -182,10 +182,17 @@ priv fn set_sparse(mut w: World, e: Entity, pool: u64, words: [u64], version: u6
     } else {
         w.slots[index].sparse = link_member(mut w.pools, e.slot, state, pool)
     }
-    w.pools[p].entities.push(e)
-    let entry = w.pools[p].entities.len().to_u32()
-    add_entry(mut w.pools[p], e, entry)
-    append_words(mut w.pools[p].column, words, Change { added: version, written: version })
+    append_sparse_row(mut w.pools[p], e, words, version)
+}
+
+// Membership can touch several pools. Once it is settled, borrow just one
+// pool for the entire row edit, including the index and change stamps.
+@inline(always)
+priv fn append_sparse_row(mut pool: Sparse, e: Entity, words: [u64], version: u64) {
+    pool.entities.push(e)
+    let entry = pool.entities.len().to_u32()
+    add_entry(mut pool, e, entry)
+    append_words(mut pool.column, words, Change { added: version, written: version })
 }
 
 priv fn drop_sparse(mut w: World, e: Entity, pool: u64) -> bool {
@@ -202,14 +209,19 @@ priv fn drop_sparse(mut w: World, e: Entity, pool: u64) -> bool {
     } else {
         w.slots[index].sparse = state & ((1u64 << 42) - 1)
     }
-    let last = w.pools[p].entities.len() - 1
-    if row != last {
-        let moved = w.pools[p].entities[last]
-        w.pools[p].entities[row] = moved
-        move_entry(mut w.pools[p], moved, (row + 1).to_u32())
-    }
-    remove_entry(mut w.pools[p], e)
-    w.pools[p].entities.truncate(last)
-    erase_words(mut w.pools[p].column, row, last)
+    erase_sparse_row(mut w.pools[p], e, row)
     true
+}
+
+@inline(always)
+priv fn erase_sparse_row(mut pool: Sparse, e: Entity, row: u64) {
+    let last = pool.entities.len() - 1
+    if row != last {
+        let moved = pool.entities[last]
+        pool.entities[row] = moved
+        move_entry(mut pool, moved, (row + 1).to_u32())
+    }
+    remove_entry(mut pool, e)
+    pool.entities.truncate(last)
+    erase_words(mut pool.column, row, last)
 }

@@ -9,6 +9,7 @@ priv fn raise_bound(mut bound: Change, stamp: Change) {
     if stamp.written > bound.written { bound.written = stamp.written }
 }
 
+@inline(always)
 priv fn append_stamp(mut col: Column, change: Change) {
     let row = col.changes.len()
     if row >= CHANGE_BLOCK {
@@ -23,6 +24,7 @@ priv fn append_stamp(mut col: Column, change: Change) {
     col.changes.push(change)
 }
 
+@inline(always)
 priv fn erase_stamp(mut col: Column, row: u64, last: u64) {
     if row != last {
         let stamp = col.changes[last]

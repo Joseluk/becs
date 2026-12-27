@@ -63,6 +63,7 @@ priv fn new_column(c: Component) -> Column {
     Column { key: c, data: [], changes: [] }
 }
 
+@inline(always)
 priv fn append_words(mut col: Column, words: [u64], change: Change) {
     if col.key.words == 1 {
         col.data.push(words[0])
@@ -84,7 +85,7 @@ priv fn column_words(col: Column, row: u64) -> [u64] {
     col.data.view_of()[start..start + width]
 }
 
-@inline
+@inline(always)
 priv fn erase_words(mut col: Column, row: u64, last: u64) {
     let width = col.key.width()
     if row != last {

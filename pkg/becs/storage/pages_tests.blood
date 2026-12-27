@@ -1,5 +1,53 @@
 namespace becs
 
+@budget(max_heap_allocs: 0)
+priv fn refill_sparse_row(mut w: World, key: Component, removed: Entity, moved: Entity) {
+    let before = w.version()
+    let kept = w.change_of(moved, key)
+    assert w.remove(removed, key) && !w.remove(removed, key)
+    assert w.version() == before && w.change_of(removed, key).is_none()
+    assert w.set(removed, key, before)
+    assert w.change_of(moved, key) == kept
+    assert w.change_of(removed, key) == .Some(Change { added: before + 1, written: before + 1 })
+}
+
+test "sparse swaps reuse the last page, change block and removal log without allocating" {
+    let w = World.new()
+    let key = w.register(.Sparse)
+    let ids = Vec.new<Entity>()
+    for i in 0u64..=CHANGE_BLOCK {
+        let e = spawn_one(mut w)
+        ids.push(e)
+        assert w.set(e, key, i)
+    }
+    let first = ids[0]
+    let last = ids[CHANGE_BLOCK]
+    // Warm both log entries and restore the packed order. Each removal
+    // moves the last row into the first block. Refill opens a new block.
+    assert w.track_removals(2).is_some()
+    for e in [first, last] { assert w.remove(e, key) && w.set(e, key, 0) }
+    w.compact()
+    let .Some(cursor) = w.removal_cursor() else {
+        assert false
+        return
+    }
+    let since = w.version()
+    let added = w.query(Filter.new().added(key, since))
+    let changed = w.query(Filter.new().changed(key, since))
+    refill_sparse_row(mut w, key, first, last)
+    assert w.pools[0].entities[0] == last
+    assert w.count(added) == 1 && w.first(changed) == .Some(first)
+    refill_sparse_row(mut w, key, last, first)
+    assert w.pools[0].entities == ids && w.stats().sparse.version_blocks == 2
+    assert w.count(added) == 2 && w.count(changed) == 2
+    assert w.get(first, key) == .Some(since) && w.get(last, key) == .Some(since + 1)
+    let events = read_events(w, cursor)
+    assert events.len() == 2
+    assert events[0] == .Component { entity: first, key }
+    assert events[1] == .Component { entity: last, key }
+    check_rows(w)
+}
+
 test "distant sparse pages promote without losing values, order or accounting" {
     let w = World.new()
     let x = w.register(.Sparse)
