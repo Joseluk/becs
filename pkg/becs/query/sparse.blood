@@ -32,39 +32,69 @@ priv fn pool_scan(w: World, plan: Plan, p: u64) -> PoolScan {
         _ => return .General,
     }
     if !known(w, key) { return if present { .None } else { .All } }
-    if key.pool == p + 1 { return if present { .All } else { .None } }
+    let count = w.pools[key.pool - 1].entities.len()
+    if count == 0 { return if present { .None } else { .All } }
+    if key.pool == p + 1 || count == w.count { return if present { .All } else { .None } }
     .Join { pool: key.pool - 1, present }
+}
+
+// A direct page has either a full entry array or an empty one. One bounds
+// check covers both cases. Distant slots still use the sparse directory.
+@inline(always)
+priv fn has_member(pool: Sparse, slot: u32) -> bool {
+    let index = slot.to_u64() - 1
+    let page = index / PAGE_SIZE
+    if page >= pool.near.len() { return sparse_entry(pool, slot) != 0 }
+    let entries = pool.near[page].entries
+    let offset = index % PAGE_SIZE
+    offset < entries.len() && entries[offset] != 0
+}
+
+// A short run ended on a known miss. Skip it on the next search. At the
+// size limit the following member has not been tested yet.
+@inline(always)
+priv fn finish_pool_span(mut row: u64, lo: u64, hi: u64, limit: u64) -> Option<Span> {
+    row = if hi < limit { hi + 1 } else { hi }
+    .Some(Span { start: lo, end: hi })
 }
 
 // Members are live by construction. The world is borrowed for this whole
 // pass, so a nonzero entry belongs to the same generation as the driving ID.
+@inline(always)
 priv fn join_span(
-    members: Vec<Entity>, other: Sparse, present: bool, start: u64, size: u64
+    members: [Entity], other: Sparse, present: bool, mut row: u64, size: u64
 ) -> Option<Span> {
     let n = members.len()
-    let lo = start
-    while lo < n && (sparse_entry(other, members[lo].slot) != 0) != present { lo += 1 }
+    let lo = row
+    while lo < n && has_member(other, members[lo].slot) != present { lo += 1 }
     if lo == n { return .None }
     let limit = lo + std.num.min(size, n - lo)
     let hi = lo + 1
-    while hi < limit && (sparse_entry(other, members[hi].slot) != 0) == present { hi += 1 }
-    .Some(Span { start: lo, end: hi })
+    while hi < limit && has_member(other, members[hi].slot) == present { hi += 1 }
+    finish_pool_span(mut row, lo, hi, limit)
 }
 
+@inline(always)
 priv fn next_pool_span(
-    w: World, plan: Plan, p: u64, scan: PoolScan, start: u64, size: u64
+    w: World, plan: Plan, p: u64, scan: PoolScan, members: [Entity], mut row: u64, size: u64
 ) -> Option<Span> {
+    if scan is .Join { pool, present } {
+        return join_span(members, w.pools[pool], present, mut row, size)
+    }
+    if scan is .All {
+        let start = row
+        row += std.num.min(size, members.len() - row)
+        return .Some(Span { start, end: row })
+    }
+    filtered_span(w, plan, p, mut row, size)
+}
+
+priv fn filtered_span(w: World, plan: Plan, p: u64, mut row: u64, size: u64) -> Option<Span> {
     let members = w.pools[p].entities
     let n = members.len()
-    match scan {
-        .None => return .None,
-        .All => return .Some(Span { start, end: start + std.num.min(size, n - start) }),
-        .Join { pool, present } => return join_span(members, w.pools[pool], present, start, size),
-        .General => (),
-    }
-    let lo = start
+    let lo = row
     while lo < n {
-        if plan.filter.versioned && (lo == start || lo % CHANGE_BLOCK == 0) {
+        if plan.filter.versioned && (lo == row || lo % CHANGE_BLOCK == 0) {
             let next = skip_pool_blocks(plan.filter, w.pools[p].column, lo)
             if next != lo {
                 lo = next
@@ -78,7 +108,7 @@ priv fn next_pool_span(
     let limit = lo + std.num.min(size, n - lo)
     let hi = lo + 1
     while hi < limit && matches_member(w, plan, members[hi]) { hi += 1 }
-    .Some(Span { start: lo, end: hi })
+    finish_pool_span(mut row, lo, hi, limit)
 }
 
 /// Visit the intersection of q and key in packed sparse order. Each callback
@@ -89,19 +119,32 @@ pub fn World.each_sparse(
     if size == 0 || key.pool == 0 || !known(w, key) { return 0 }
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let p = key.pool - 1
-    let pool = w.pools[p]
     let scan = pool_scan(w, plan, p)
+    if scan is .None { return 0 }
+    let members = w.pools[p].entities.view_of()
+    let words = w.pools[p].column.data.view_of()
     let width = key.width()
     let n = 0u64
     let row = 0u64
-    while row < pool.entities.len() {
-        let .Some(span) = next_pool_span(w, plan, p, scan, row, size) else { break }
-        let ids = pool.entities.view_of()[span.start..span.end]
-        visit(ids, pool.column.data.view_of()[span.start * width..span.end * width])
+    while row < members.len() {
+        let .Some(span) = next_pool_span(w, plan, p, scan, members, mut row, size) else { break }
+        let ids = members[span.start..span.end]
+        visit(ids, words[span.start * width..span.end * width])
         n += span.end - span.start
-        row = span.end
     }
     n
+}
+
+// Isolated matches need exactly one row stamp and at most one block stamp.
+@inline(always)
+priv fn mark_sparse_span(mut col: Column, span: Span, version: u64) {
+    if span.end == span.start + 1 {
+        col.changes[span.start].written = version
+        col.latest.written = version
+        if !col.blocks.is_empty() { col.blocks[span.start / CHANGE_BLOCK].written = version }
+    } else {
+        mark_written(mut col, span.start, span.end, version)
+    }
 }
 
 /// Write packed records of a sparse key without gathering or copying values.
@@ -113,18 +156,19 @@ pub fn World.update_sparse(
     let .Some(plan) = w.queries.get_view(q.handle) else { return 0 }
     let p = key.pool - 1
     let scan = pool_scan(w, plan, p)
+    if scan is .None { return 0 }
+    let members = w.pools[p].entities.view_of()
     let version = if w.change == std.u64.MAX { w.change } else { w.change + 1 }
     let width = key.width()
     let words = std.mem.replace(mut w.pools[p].column.data, [])
     let n = 0u64
     let row = 0u64
-    while row < w.pools[p].entities.len() {
-        let .Some(span) = next_pool_span(w, plan, p, scan, row, size) else { break }
-        let ids = w.pools[p].entities.view_of()[span.start..span.end]
+    while row < members.len() {
+        let .Some(span) = next_pool_span(w, plan, p, scan, members, mut row, size) else { break }
+        let ids = members[span.start..span.end]
         visit(ids, mut words[span.start * width..span.end * width])
-        mark_written(mut w.pools[p].column, span.start, span.end, version)
+        mark_sparse_span(mut w.pools[p].column, span, version)
         n += span.end - span.start
-        row = span.end
     }
     w.pools[p].column.data = move words
     if n > 0 { w.change = version }

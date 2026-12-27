@@ -1,0 +1,112 @@
+namespace becs
+
+// Each record stores its packed index. The driving pool was filled in
+// reverse spawn order, so the IDs also check the alignment of the slices.
+@budget(max_heap_allocs: 0)
+priv fn check_sparse_spans(
+    mut w: World, q: Query, key: Component, ids: [Entity], size: u64,
+    starts: [u64], lengths: [u64]
+) {
+    let expected = 0u64
+    for length in lengths { expected += length }
+    let batch = 0u64
+    let count = w.each_sparse(q, key, size) { members, words =>
+        assert members.len() == lengths[batch] && words.len() == members.len() * 2
+        for i in 0..members.len() {
+            let row = starts[batch] + i
+            assert members[i] == ids[ids.len() - 1 - row] && words[i * 2] == row
+        }
+        batch += 1
+    }
+    assert batch == starts.len() && count == expected
+    batch = 0
+    let before = w.version()
+    assert w.update_sparse(q, key, size) { members, mut words =>
+        assert members.len() == lengths[batch] && words.len() == members.len() * 2
+        for i in 0..members.len() {
+            let row = starts[batch] + i
+            assert members[i] == ids[ids.len() - 1 - row] && words[i * 2] == row
+            words[i * 2 + 1] += 1
+        }
+        batch += 1
+    } == count
+    assert batch == starts.len() && w.version() == before + 1
+}
+
+test "packed sparse runs resume after a gap or at the exact batch limit" {
+    let w = World.new()
+    let x = w.register_words(.Sparse, 2)
+    let tag = w.register_words(.Sparse, 0)
+    let keep = w.query(Filter.new().with(tag))
+    let omit = w.query(Filter.new().without(tag))
+    let both = w.query(Filter.new().with(tag).with(x))
+    let ids = Vec.with_capacity<Entity>(14)
+    for _ in 0..14 { ids.push(spawn_one(mut w)) }
+    for i in 0u64..14 {
+        let e = ids[13 - i]
+        assert w.set_words(e, x, [i, 0])
+        if i == 0 || (i >= 2 && i <= 7) || i == 10 || i >= 12 { assert w.add(e, tag) }
+    }
+    check_sparse_spans(mut w, keep, x, ids, 3, [0, 2, 5, 10, 12], [1, 3, 3, 1, 2])
+    check_sparse_spans(mut w, omit, x, ids, std.u64.MAX, [1, 8, 11], [1, 2, 1])
+    check_sparse_spans(mut w, both, x, ids, 4, [0, 2, 6, 10, 12], [1, 4, 2, 1, 2])
+    for e in ids {
+        let .Some(words) = w.get_words(e, x) else {
+            assert false
+            return
+        }
+        let expected = if w.has(e, tag) { 2u64 } else { 1u64 }
+        assert words[1] == expected
+    }
+}
+
+test "sparse singleton writes preserve additions and raise each touched block at saturation" {
+    let w = World.new()
+    let x = w.register(.Sparse)
+    let tag = w.register_words(.Sparse, 0)
+    let keep = w.query(Filter.new().with(tag))
+    let ids = Vec.with_capacity<Entity>(513)
+    for i in 0u64..513 {
+        let e = spawn_one(mut w)
+        assert w.set(e, x, i)
+        ids.push(e)
+    }
+    let before = w.version()
+    assert w.update_sparse(keep, x, 1) { _, mut _ => assert false } == 0
+    assert w.version() == before
+    for i in [0u64, 256, 512] { assert w.add(ids[i], tag) }
+    let full = w.query(Filter.new().with(x))
+    let empty = w.query(Filter.new().without(x))
+    assert w.each_sparse(full, tag, 2) { _, words => assert words.len() == 0 } == 3
+    assert w.each_sparse(empty, tag, 2) { _, _ => assert false } == 0
+    w.change = std.u64.MAX - 1
+    assert w.update_sparse(keep, x, std.u64.MAX) { members, mut _ => assert members.len() == 1 } == 3
+    assert w.version() == std.u64.MAX
+    let changed = w.query(Filter.new().changed(x, w.version()))
+    assert pool_order(w, changed, x) == pool_order(w, keep, x)
+    for i in 0..ids.len() {
+        let written = if i % 256 == 0 { std.u64.MAX } else { i + 1 }
+        assert w.change_of(ids[i], x) == .Some(Change { added: i + 1, written })
+    }
+}
+
+test "sparse joins distinguish empty direct pages and distant slots after reuse" {
+    let w = World.new()
+    let x = w.register(.Sparse)
+    let tag = w.register_words(.Sparse, 0)
+    let keep = w.query(Filter.new().with(tag))
+    let omit = w.query(Filter.new().without(tag))
+    let ids = Vec.with_capacity<Entity>(4097)
+    for _ in 0..4097 { ids.push(spawn_one(mut w)) }
+    for i in [4096u64, 256, 0, 512, 4095] { assert w.set(ids[i], x, i) }
+    for i in [0u64, 256, 512, 4096] { assert w.add(ids[i], tag) }
+    assert w.remove(ids[256], tag)
+    assert pool_order(w, keep, x) == [ids[4096], ids[0], ids[512]]
+    assert pool_order(w, omit, x) == [ids[256], ids[4095]]
+    assert w.despawn(ids[4096])
+    let fresh = spawn_one(mut w)
+    assert w.set(fresh, x, 7)
+    w.compact()
+    assert pool_order(w, keep, x) == [ids[0], ids[512]]
+    assert pool_order(w, omit, x) == [ids[4095], ids[256], fresh]
+}
