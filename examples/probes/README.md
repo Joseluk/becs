@@ -75,6 +75,12 @@ set observed before final verification, including runtime and setup. The
 CSV uses zero when the host does not supply a peak. Memory use depends on
 the allocator and the observed peak can include temporary buffers.
 
+## Checkpoint compatibility
+
+The [v1 trace check](../../docs/checkpoints.md#high-churn-replay-across-builds)
+generates the same 384 checkpoint images on native and WASI hosts. Use
+the verifier to consume its binary output.
+
 ## Large world and clear
 
 The [desktop scale probe](scale.blood) stores a million source entities,

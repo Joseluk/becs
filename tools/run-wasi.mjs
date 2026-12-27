@@ -1,4 +1,4 @@
-// Run the fixed movement scene with no filesystem, environment or network grants.
+// Run a fixed-output probe with no filesystem, environment or network grants.
 import { readFile } from "node:fs/promises";
 import { WASI } from "node:wasi";
 

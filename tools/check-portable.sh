@@ -12,3 +12,6 @@ blood build movement.wasi.main --release --target wasm32-wasip1 -o target/becs-m
 result=$(node tools/run-wasi.mjs)
 printf '%s\n' "$result"
 test "$result" = '1025 768 523755 130805 380211784'
+blood build probes.trace.main --release -o target/trace
+blood build probes.trace.wasi.main --release --target wasm32-wasip1 -o target/trace.wasm
+python3 benchmarks/trace.py --becs target/trace --wasi target/trace.wasm

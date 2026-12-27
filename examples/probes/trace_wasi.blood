@@ -1,0 +1,8 @@
+namespace probes.trace.wasi
+
+/// The WASI fixture needs only output and no argument or file access.
+pub fn main() fails { probes.trace.InvalidTrace, becs.CheckpointError, std.sys.IoError } {
+    provide { std.sys.Host } {
+        probes.trace.stream()?
+    }
+}

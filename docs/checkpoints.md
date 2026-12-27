@@ -221,6 +221,27 @@ script checks for zero host imports, exercises truncated input and the byte
 limit, and checks the same position-weighted byte sum (`220716`) as the
 native consumer.
 
+### High-churn replay across builds
+
+The [trace client](../examples/probes/trace.blood) mixes exclusive links,
+trees and many-target relations with sparse edits, recycling, snapshots
+and compaction. Each of eight seeds runs 48 steps of 700 operations on
+2,048 entities. The client decodes and re-encodes every image before
+emitting it. The [verifier](../benchmarks/trace.py) checks the byte count
+and SHA-256 digest of the entire stream against v1 from the `a7a36bd` core.
+This keeps a 60,753,752-byte regression fixture out of the repository.
+
+```sh
+blood build probes.trace.main --release -o target/trace
+blood build probes.trace.wasi.main --release --target wasm32-wasip1 -o target/trace.wasm
+python benchmarks/trace.py --becs target/trace --wasi target/trace.wasm
+```
+
+Omit the WASI build and `--wasi` argument for a native-only check. On
+Windows append `.exe` to the native path. Use `--baseline PATH` to check
+the same native client built against an older core. All outputs are binary.
+The verifier reads them through a pipe.
+
 ## Exchange a live scene between hosts
 
 The [bridge](../examples/checkpoint/bridge.blood) uses typed coordinates and

@@ -1,0 +1,118 @@
+namespace probes.trace
+
+@derive(Copy, Show)
+pub struct InvalidTrace {}
+
+// Keep the generator and draw order fixed for the v1 regression vector.
+@overflow(wrap)
+priv fn pick(mut random: u64, n: u64) -> u64 {
+    random = random * 6364136223846793005 + 1442695040888963407
+    (random >> 29) % n
+}
+
+priv fn spawn(mut w: becs.World) -> becs.Entity fails { InvalidTrace } {
+    let .Some(e) = w.spawn() else { fail InvalidTrace {} }
+    e
+}
+
+// A trace crosses both source-list thresholds, mixes relation kinds on the
+// same endpoints and promotes sparse memberships beyond the inline slots.
+priv fn emit_trace(seed: u64) needs { std.sys.Stdio } fails {
+    InvalidTrace, becs.CheckpointError, std.sys.IoError
+} {
+    let random = seed
+    let w = becs.World.with_limit(4096)
+    let parent = w.relation(.Tree)
+    let follows = w.relation(.Exclusive)
+    let watches = w.relation(.Many)
+    let other = w.relation(.Exclusive)
+    let category = w.register(.Table)
+    let score = w.register(.Sparse)
+    let active = w.register_words(.Sparse, 0)
+    let extras = Vec.new<becs.Component>()
+    for _ in 0..5 { extras.push(w.register(.Sparse)) }
+    let ids = Vec.with_capacity<becs.Entity>(2048)
+    for i in 0u64..2048 {
+        let e = spawn(mut w)?
+        ids.push(e)
+        if i % 3 == 2 { assert w.set(e, category, i) }
+        if i % 4 != 0 { assert w.set(e, score, i) }
+        if i % 11 < 2 { assert w.add(e, active) }
+        if i > 1 {
+            assert w.link(e, follows, ids[i % 2])
+            if i % 3 == 1 { assert w.link(e, parent, ids[0]) }
+            if i % 17 == 0 { assert w.link(e, watches, ids[1]) }
+        }
+    }
+    let q = w.query(becs.Filter.new().with(active))
+    let limits = becs.CheckpointLimits { max_slots: 4096, max_pairs: 50000, max_records: 30000 }
+    // Most edits use seven busy targets. Periodically spread them across
+    // all live entities. Recycle whole targets as well as individual sources.
+    for tick in 0u64..48 {
+        for _ in 0..700 {
+            let at = pick(mut random, ids.len())
+            let e = ids[at]
+            let choices = if tick % 8 == 3 { ids.len() } else { 7 }
+            let target = ids[pick(mut random, choices)]
+            let op = pick(mut random, 19)
+            if op < 6 {
+                assert w.link(e, follows, target)
+            } else if op == 6 {
+                let _ = w.unlink(e, follows, target)
+            } else if op == 7 {
+                let _ = w.link(e, parent, target)
+            } else if op == 8 {
+                assert w.link(e, other, target)
+            } else if op == 9 {
+                let _ = w.unlink(e, other, target)
+            } else if op == 10 {
+                assert w.link(e, watches, target)
+            } else if op == 11 {
+                let _ = w.unlink(e, watches, target)
+            } else if op == 12 {
+                assert w.despawn(e)
+                ids[at] = spawn(mut w)?
+                assert !w.link(e, follows, target)
+            } else if op == 13 {
+                if !w.remove(e, active) { assert w.add(e, active) }
+            } else if op == 14 {
+                if !w.remove(e, score) { assert w.set(e, score, tick) }
+            } else if op == 15 {
+                if !w.remove(e, category) { assert w.set(e, category, tick) }
+            } else {
+                let key = extras[pick(mut random, extras.len())]
+                if !w.remove(e, key) { assert w.set(e, key, at + tick) }
+            }
+        }
+        let _ = w.update_sparse(q, score, 17) { members, mut values =>
+            for k in 0..members.len() { values[k] += members[k].index().to_u64() + tick }
+        }
+        if tick % 6 == 2 {
+            let old = ids[tick % 7]
+            assert w.despawn(old)
+            ids[tick % 7] = spawn(mut w)?
+        }
+        if tick % 4 == 1 { w.compact() }
+        if tick % 5 == 3 { w = w.snapshot().into_world() }
+        let bytes = w.checkpoint(777, limits)?
+        let restored = becs.World.from_checkpoint(bytes, 777, limits)?
+        assert restored.checkpoint(777, limits)? == bytes
+        // Compare original images across builds. Within a build, every
+        // image must also survive decoding and re-encoding unchanged.
+        std.sys.Stdio.write_out(bytes)?
+    }
+}
+
+/// Both hosts emit the same eight sequences to a pipe.
+pub fn stream() needs { std.sys.Stdio } fails { InvalidTrace, becs.CheckpointError, std.sys.IoError } {
+    for i in 0u64..8 { emit_trace(i * 217 + 5)? }
+}
+
+/// Require an explicit flag before writing binary data on a native host.
+pub fn main() fails { InvalidTrace, becs.CheckpointError, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 || args[0] != "--emit" { fail InvalidTrace {} }
+        stream()?
+    }
+}

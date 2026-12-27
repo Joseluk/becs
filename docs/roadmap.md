@@ -28,7 +28,8 @@ examples and behavior tests.
   probe. A separate [million-edge round trip](../examples/probes/README.md#large-world-and-clear)
   verifies a 44,000,088-byte image, checks every link and clears the restored world.
 * [Portable checkpoints](checkpoints.md) have a fixed vector, schema and
-  resource checks and a native–WebAssembly exchange. Use
+  resource checks, a native–WebAssembly exchange and a [384-image replay
+  check](checkpoints.md#high-churn-replay-across-builds). Use
   `blood test --release --seeds 64 -k "portable checkpoint seeded"`.
 * [Query probes](../examples/probes/README.md) compare before and after the
   planner changes. [Multi-library workloads](../benchmarks/workloads/README.md)
