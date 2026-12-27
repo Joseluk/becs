@@ -141,7 +141,9 @@ Registration creates distinct keys even when two components share a type.
 A query caches matching tables. An update visits only matches with the
 requested output. [Typed records](docs/records.md) use one word per derived
 field. For compact representations, use a custom codec or
-[borrow the packed columns](docs/queries.md).
+[borrow the packed columns](docs/queries.md). Serial schedules live in
+`becs`. For [parallel stages](docs/schedule.md#parallel-reads-and-ordered-edits),
+add the optional [becs_tasks](pkg/becs_tasks/) adapter.
 
 ## Platforms
 

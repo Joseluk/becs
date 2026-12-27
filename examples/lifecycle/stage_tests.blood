@@ -48,7 +48,12 @@ test "a consumer runs independent projections over the same read-only batches" {
     }
 
     let jobs = Jobs { query: move query, position, copy, doubled, copy_id }
-    let results = provide { std.tasks.PoolTasks } { plan.run_deferred(mut world, jobs) }
+    let serial = world.snapshot().into_world()
+    let reference = plan.run_deferred(mut serial, jobs)
+    let results = provide { std.tasks.PoolTasks } { becs_tasks.run(plan, mut world, jobs) }
+    assert reference.len() == results.len()
+    let limits = becs.CheckpointLimits {}
+    assert serial.checkpoint(11, limits)? == world.checkpoint(11, limits)?
     assert results.len() == 2 && results[0].id == copy_id && results[1].id == doubled_id
     for result in results {
         assert result.commands.applied == 129 && result.commands.rejected.is_empty()

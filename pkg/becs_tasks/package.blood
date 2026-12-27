@@ -1,0 +1,8 @@
+/// Optional parallel evaluation for the host-independent becs package.
+Package {
+    name: "becs_tasks"
+    version: "0.0.0"
+    src: "."
+    deps: [Dep { name: "becs" }]
+    caps: [.Scheduler]
+}

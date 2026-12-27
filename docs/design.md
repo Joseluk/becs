@@ -2,8 +2,8 @@
 
 becs is a native Blood implementation. The public boundary is a small set of
 world-local handles and borrowed slices. No package in the core needs a host
-layer to create, query or advance a world. A host may supply tasks to run
-read-only systems concurrently. Clocks, I/O and timing live in the examples.
+layer to create, query or advance a world. The optional `becs_tasks` adapter
+uses the host task layer for parallel reads. Clocks, I/O and timing live in the examples.
 
 ## Choosing the contracts
 
@@ -35,7 +35,8 @@ The application still determines the schema and the interpretation of
 equally wide fields.
 
 A dense-only query usually touches fewer rows than an entity-by-entity check.
-Its cost includes the matching tables, even those now empty. Sparse terms,
+Its cost includes the matching 64-table masks. The occupancy mask skips
+the rows and column descriptors of empty tables. Sparse terms,
 version filters and pairs add per-row work. For a known target, reverse
 adjacency can visit just its sources. For many independent, changing flags,
 sparse storage avoids the product of flag combinations. Plan lifetimes and
@@ -44,8 +45,8 @@ table and page high-water marks matter for workloads with changing schemas.
 A `World` has one writer. A batch supplies up to two exclusive table outputs and read access
 to other table columns. This uses Blood's borrow checker to keep structural
 changes outside the loop. A deferred command records a full handle and checks
-it again during playback. Code that needs canonical order can pay for an
-explicit sort. No clock readings, randomized scheduling choices or map key
+it again during playback. The canonical collector scans slots or sorts matches
+depending on coverage. No clock readings, randomized scheduling choices or map key
 iteration drive simulation order.
 
 ## Limits

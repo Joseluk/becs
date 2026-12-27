@@ -12,23 +12,17 @@ pub struct SystemReport {
     pub commands: Report
 }
 
-// The stage is read-only while systems run. par_map returns buffers in input
-// order, so its work-stealing order cannot affect the order of world edits.
-priv fn evaluate_stage<S: Systems + std.Shareable>(
-    w: World, stage: [SystemId], systems: S
-) -> Vec<Commands> needs { std.tasks.Tasks } {
-    std.tasks.par_map(stage) { id => systems.evaluate(w, id) }
-}
-
-/// Run each stage against one immutable world and flush its buffers serially
-/// before the next stage. The caller supplies the task layer. Results are in
-/// stage order, then registration order within a stage.
-pub fn Schedule.run_deferred<K, S: Systems + std.Shareable>(
+/// Evaluate a stage serially against one immutable world and flush only
+/// after all its systems finish. The optional becs_tasks runner evaluates
+/// the same stages with an application-supplied task layer.
+pub fn Schedule.run_deferred<K, S: Systems>(
     s: Schedule<K>, mut w: World, systems: S
-) -> Vec<SystemReport> needs { std.tasks.Tasks } {
+) -> Vec<SystemReport> {
     let reports = Vec.with_capacity<SystemReport>(s.len())
+    let buffers = Vec.new<Commands>()
     for stage in s.stages {
-        let buffers = evaluate_stage(w, stage, systems)
+        buffers.clear()
+        for id in stage { buffers.push(systems.evaluate(w, id)) }
         for i in 0..buffers.len() {
             let commands = w.flush(mut buffers[i])
             reports.push(SystemReport { id: stage[i], commands: move commands })

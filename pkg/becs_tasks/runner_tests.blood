@@ -1,19 +1,19 @@
-namespace becs
+namespace becs_tasks
 
 priv struct ChainSystems {
-    first: SystemId
-    sum: SystemId
-    second: SystemId
-    last: SystemId
-    x: Component
-    y: Component
-    total: Component
-    e: Entity
+    first: becs.SystemId
+    sum: becs.SystemId
+    second: becs.SystemId
+    last: becs.SystemId
+    x: becs.Component
+    y: becs.Component
+    total: becs.Component
+    e: becs.Entity
 }
 
-impl Systems for ChainSystems {
-    fn evaluate(s: ChainSystems, w: World, id: SystemId) -> Commands {
-        let edits = Commands.new()
+impl becs.Systems for ChainSystems {
+    fn evaluate(s: ChainSystems, w: becs.World, id: becs.SystemId) -> becs.Commands {
+        let edits = becs.Commands.new()
         if id == s.first {
             edits.set(s.e, s.x, (w.get(s.e, s.x) ?? 0) * 2)
         } else if id == s.sum {
@@ -28,35 +28,38 @@ impl Systems for ChainSystems {
 }
 
 priv fn run_chain() -> u64 needs { std.tasks.Tasks } {
-    let w = World.new()
+    let w = becs.World.new()
     let x = w.register(.Table)
     let y = w.register(.Table)
     let total = w.register(.Table)
-    let e = spawn_one(mut w)
+    let .Some(e) = w.spawn() else {
+        assert false
+        return 0
+    }
     assert w.set(e, x, 2) && w.set(e, y, 3)
-    let plan = Schedule.new<Component>()
+    let plan = becs.Schedule.new<becs.Component>()
     let first = plan.add([x], [x])
     let sum = plan.add([x, y], [total])
     let second = plan.add([], [y])
     // The final reader must observe both the previous sum and the later write to y.
     let last = plan.add([total, y], [total])
     let systems = ChainSystems { first, sum, second, last, x, y, total, e }
-    let reports = plan.run_deferred(mut w, systems)
+    let reports = run(plan, mut w, systems)
     assert reports.len() == 4 && plan.stage_count() == 4
     for report in reports { assert report.commands.applied == 1 && report.commands.rejected.is_empty() }
     w.get(e, total) ?? 0
 }
 
 priv struct GroupSystems {
-    keys: Vec<Component>
-    sum: SystemId
-    total: Component
-    e: Entity
+    keys: Vec<becs.Component>
+    sum: becs.SystemId
+    total: becs.Component
+    e: becs.Entity
 }
 
-impl Systems for GroupSystems {
-    fn evaluate(s: GroupSystems, w: World, id: SystemId) -> Commands {
-        let edits = Commands.new()
+impl becs.Systems for GroupSystems {
+    fn evaluate(s: GroupSystems, w: becs.World, id: becs.SystemId) -> becs.Commands {
+        let edits = becs.Commands.new()
         if id == s.sum {
             let value = 0u64
             for key in s.keys { value += w.get(s.e, key) ?? 0 }
@@ -69,10 +72,13 @@ impl Systems for GroupSystems {
 }
 
 priv fn run_group() -> u64 needs { std.tasks.Tasks } {
-    let w = World.new()
-    let e = spawn_one(mut w)
-    let keys = Vec.new<Component>()
-    let plan = Schedule.new<Component>()
+    let w = becs.World.new()
+    let .Some(e) = w.spawn() else {
+        assert false
+        return 0
+    }
+    let keys = Vec.new<becs.Component>()
+    let plan = becs.Schedule.new<becs.Component>()
     for _ in 0..64 {
         let key = w.register(.Sparse)
         keys.push(key)
@@ -82,7 +88,7 @@ priv fn run_group() -> u64 needs { std.tasks.Tasks } {
     let sum = plan.add(keys, [total])
     assert plan.stage_count() == 2
     let systems = GroupSystems { keys: move keys, sum, total, e }
-    let reports = plan.run_deferred(mut w, systems)
+    let reports = run(plan, mut w, systems)
     assert reports.len() == 65
     for report in reports { assert report.commands.applied == 1 && report.commands.rejected.is_empty() }
     // Versions observe registration order even if the tasks finish out of order.
@@ -106,17 +112,17 @@ test "inline and pooled deferred stages use identical barriers and commit order"
 }
 
 priv struct Selection {
-    edit: SystemId
-    select: SystemId
-    first: Entity
-    query: Query
-    tag: Component
-    picked: Component
+    edit: becs.SystemId
+    select: becs.SystemId
+    first: becs.Entity
+    query: becs.Query
+    tag: becs.Component
+    picked: becs.Component
 }
 
-impl Systems for Selection {
-    fn evaluate(s: Selection, w: World, id: SystemId) -> Commands {
-        let edits = Commands.new()
+impl becs.Systems for Selection {
+    fn evaluate(s: Selection, w: becs.World, id: becs.SystemId) -> becs.Commands {
+        let edits = becs.Commands.new()
         if id == s.edit {
             edits.add(s.first, s.tag)
         } else if id == s.select {
@@ -127,15 +133,21 @@ impl Systems for Selection {
 }
 
 priv fn select_first(after_edit: bool) -> u32 needs { std.tasks.Tasks } {
-    let w = World.new()
+    let w = becs.World.new()
     let x = w.register(.Table)
     let tag = w.register_words(.Table, 0)
     let picked = w.register_words(.Sparse, 0)
-    let a = spawn_one(mut w)
-    let b = spawn_one(mut w)
+    let .Some(a) = w.spawn() else {
+        assert false
+        return 0
+    }
+    let .Some(b) = w.spawn() else {
+        assert false
+        return 0
+    }
     assert w.set(a, x, 1) && w.set(b, x, 2)
-    let query = w.query(Filter.new().with(x))
-    let plan = Schedule.new<Component>()
+    let query = w.query(becs.Filter.new().with(x))
+    let plan = becs.Schedule.new<becs.Component>()
     plan.barrier()
     let edit = plan.add([], [tag])
     let read = plan.add([tag], [])
@@ -145,7 +157,7 @@ priv fn select_first(after_edit: bool) -> u32 needs { std.tasks.Tasks } {
     }
     let select = plan.add([x], [picked])
     let systems = Selection { edit, select, first: a, query: move query, tag, picked }
-    let reports = plan.run_deferred(mut w, systems)
+    let reports = run(plan, mut w, systems)
     assert reports.len() == 3 && reports[0].id == edit
     if after_edit {
         assert plan.stage_count() == 3

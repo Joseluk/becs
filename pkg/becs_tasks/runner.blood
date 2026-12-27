@@ -1,0 +1,26 @@
+namespace becs_tasks
+
+// The stage is read-only while systems run. par_map returns buffers in input
+// order, so its work-stealing order cannot affect the order of world edits.
+priv fn evaluate_stage<S: becs.Systems + std.Shareable>(
+    w: becs.World, stage: [becs.SystemId], systems: S
+) -> Vec<becs.Commands> needs { std.tasks.Tasks } {
+    std.tasks.par_map(stage) { id => systems.evaluate(w, id) }
+}
+
+/// Evaluate systems in parallel within stages and commit each stage in
+/// registration order. The caller supplies the task layer.
+pub fn run<K, S: becs.Systems + std.Shareable>(
+    plan: becs.Schedule<K>, mut w: becs.World, systems: S
+) -> Vec<becs.SystemReport> needs { std.tasks.Tasks } {
+    let reports = Vec.with_capacity<becs.SystemReport>(plan.len())
+    for i in 0..plan.stage_count() {
+        let .Some(stage) = plan.stage(i) else { continue }
+        let buffers = evaluate_stage(w, stage, systems)
+        for j in 0..buffers.len() {
+            let commands = w.flush(mut buffers[j])
+            reports.push(becs.SystemReport { id: stage[j], commands: move commands })
+        }
+    }
+    move reports
+}

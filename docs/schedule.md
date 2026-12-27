@@ -66,13 +66,27 @@ largest single access list. Running visits each ID once without looking up keys.
 
 ## Parallel reads and ordered edits
 
-Implement `becs.Systems` on a shareable context. Its
+Implement `becs.Systems` on a context. Its
 `evaluate(context, world, id) -> becs.Commands` method reads an immutable
-world and returns an owned [command buffer](replay.md). Pass the context
-to `plan.run_deferred(mut world, systems)` inside an application-provided
-`std.tasks.Tasks` layer. With `std.tasks.PoolTasks`, the scheduler uses
-`std.tasks.par_map` for the systems of each stage. The application chooses
-the task layer and available parallelism.
+world and returns an owned [command buffer](replay.md).
+
+* `plan.run_deferred(mut world, systems)` runs the stages serially in the
+  capability-free core. It requires no task layer.
+* For concurrent evaluation add [becs_tasks](../pkg/becs_tasks/), grant
+  it `.Scheduler` and use a shareable context. The caller supplies the task
+  layer. With `std.tasks.PoolTasks`, the adapter uses `std.tasks.par_map`
+  for the systems of each stage.
+
+```blood
+let reports = provide { std.tasks.PoolTasks } {
+    becs_tasks.run(plan, mut world, systems)
+}
+```
+
+In earlier development revisions, `run_deferred` itself required a task
+layer. Change that call to `becs_tasks.run` to retain parallel execution.
+Keeping the task capability in the adapter lets a standalone consumer
+import the core from Git without any host grants.
 
 Each system sees the same state at the beginning of its stage. All the
 stage's tasks finish before any command runs. Flush then visits buffers in
@@ -93,7 +107,7 @@ to the same staged algorithm with an inline layer. An immediate serial
 callback can observe intermediate state within a stage.
 
 This mode allocates command buffers and reports. For a streaming in-place
-kernel, use the direct batch API. The [stage tests](../pkg/becs/schedule/deferred_tests.blood)
+kernel, use the direct batch API. The [stage tests](../pkg/becs_tasks/runner_tests.blood)
 exercise the same chains and independent groups with an inline and a
 pooled layer, including the order of change versions.
 The [consumer example](../examples/lifecycle/stage_tests.blood) projects two
