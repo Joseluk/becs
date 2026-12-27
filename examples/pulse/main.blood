@@ -1,0 +1,128 @@
+namespace pulse
+
+// A headless formation of independent rigid cells. The host supplies rest
+// positions, impulses and start delays in thousandths of a grid unit.
+@derive(Copy, Eq, becs.Record)
+priv struct Point {
+    x: i32
+    y: i32
+    z: i32
+}
+
+@derive(Copy, becs.Record)
+priv struct Driver {
+    x: i32
+    y: i32
+    z: i32
+    delay: u32
+}
+
+@derive(Copy, Show)
+priv struct Invalid {}
+
+priv const STEPS: u32 = 72
+priv const MAX_CELLS: u64 = 4096
+
+priv fn read_axis(mut input: std.bytes.Reader, limit: i32) -> i32 fails { Invalid } {
+    let .Some(bits) = input.u32_le() else { fail Invalid {} }
+    let value = bits.to_i32()
+    if value < -limit || value > limit { fail Invalid {} }
+    value
+}
+
+// Fixed-step damped spring with a second, smaller impulse. Remove residual
+// subpixel oscillation once both speed and displacement approach zero.
+priv fn integrate(mut x: i32, mut speed: i32, rest: i32, impulse: i32) {
+    speed = (45 * speed - 22 * (x - rest)) / 100 + impulse
+    x += speed
+    if speed > -2 && speed < 2 && x - rest > -8 && x - rest < 8 {
+        x = rest
+        speed = 0
+    }
+}
+
+priv fn simulate(bytes: [u8]) -> Vec<u8> fails { Invalid } {
+    if bytes.len() == 0 || bytes.len() % 28 != 0 || bytes.len() / 28 > MAX_CELLS { fail Invalid {} }
+    let count = bytes.len() / 28
+    let world = becs.World.with_limit(count.to_u32())
+    let position = world.record<Point>(.Table)
+    let velocity = world.record<Point>(.Table)
+    let origin = world.record<Point>(.Table)
+    let drive = world.record<Driver>(.Table)
+    let input = std.bytes.Reader.new(bytes)
+    for _ in 0..count {
+        let home = Point {
+            x: read_axis(mut input, 32000)?
+            y: read_axis(mut input, 32000)?
+            z: read_axis(mut input, 32000)?
+        }
+        let dx = read_axis(mut input, 3000)?
+        let dy = read_axis(mut input, 3000)?
+        let dz = read_axis(mut input, 3000)?
+        let .Some(delay) = input.u32_le() else { fail Invalid {} }
+        if delay > 8 { fail Invalid {} }
+        let .Some(e) = world.spawn() else { fail Invalid {} }
+        if !position.set(mut world, e, home) || !origin.set(mut world, e, home) ||
+            !velocity.set(mut world, e, Point { x: 0, y: 0, z: 0 }) ||
+            !drive.set(mut world, e, Driver { x: dx, y: dy, z: dz, delay }) {
+            fail Invalid {}
+        }
+    }
+    let moving = world.query(becs.Filter.new().with(origin.component()).with(drive.component()))
+    let frames = std.bytes.Bytes.with_capacity(count * STEPS.to_u64() * 12)
+    for step in 0u32..STEPS {
+        let updated = position.update_with(mut world, moving, velocity, 64) { batch, row, mut p, mut v =>
+            if batch.record(row, origin) is .Some(home) {
+                if batch.record(row, drive) is .Some(d) {
+                    let phase = step % 36
+                    let gain = if phase == 2 + d.delay { 10i32 } else if phase == 10 + d.delay { 7i32 } else { 0i32 }
+                    integrate(mut p.x, mut v.x, home.x, d.x * gain / 10)
+                    integrate(mut p.y, mut v.y, home.y, d.y * gain / 10)
+                    integrate(mut p.z, mut v.z, home.z, d.z * gain / 10)
+                }
+            }
+            frames.push_u32_le(p.x.to_u32())
+            frames.push_u32_le(p.y.to_u32())
+            frames.push_u32_le(p.z.to_u32())
+        }
+        if updated != count { fail Invalid {} }
+    }
+    frames.into_vec()
+}
+
+pub fn main() fails { std.sys.IoError, Invalid } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(28 * MAX_CELLS)?
+        let frames = simulate(input)?
+        std.sys.Stdio.write_out(frames)?
+    }
+}
+
+test "a repeated pulse settles at exactly the input positions and keeps row order" {
+    let input = std.bytes.Bytes.new()
+    for i in 0i32..295 {
+        for value in [i, -i, 0, 3000, -3000, 1501, i % 9] { input.push_u32_le(value.to_u32()) }
+    }
+    let frames = simulate(input.view_of())?
+    assert frames.len() == 295 * 12 * STEPS.to_u64()
+    assert frames == simulate(input.view_of())?
+    let first = frames.view_of()[..295 * 12]
+    let last = frames.view_of()[frames.len() - 295 * 12..]
+    for i in 0u64..295 {
+        assert std.bytes.load_u32_le(first, 12 * i) == i.to_u32()
+        assert std.bytes.load_u32_le(last, 12 * i + 4).to_i32() == -i.to_i32()
+        for j in 0u64..12 { assert first[12 * i + j] == last[12 * i + j] }
+    }
+    assert std.bytes.load_u32_le(frames, 2 * 295 * 12) == 3000
+}
+
+test "pulse rejects oversized impulses, late starts and partial records" {
+    assert (try simulate([])).is_err()
+    assert (try simulate([1, 2])).is_err()
+    let bytes = Vec.filled(28, 0u8)
+    std.bytes.store_u32_le_slice(mut bytes[..], 12, 3001)
+    assert (try simulate(bytes)).is_err()
+    std.bytes.store_u32_le_slice(mut bytes[..], 12, 1)
+    std.bytes.store_u32_le_slice(mut bytes[..], 24, 9)
+    assert (try simulate(bytes)).is_err()
+}
